@@ -93,10 +93,13 @@ class PluginTests(unittest.TestCase):
             self.assertIn(b"libraryVideos", browser_script)
             self.assertIn(b"preset: {", browser_script)
             self.assertIn(b"fetchEmptyQuery: true", browser_script)
+            self.assertIn(b"decorateCoreResultCard", browser_script)
+            self.assertIn(b"subtitle-availability-icon", browser_script)
             self.assertIn(b"No videos with subtitles.", browser_script)
             content_type, browser_styles = plugin.handle_browser_asset("browser.css")
             self.assertEqual(content_type, "text/css; charset=utf-8")
             self.assertIn(b".subtitle-panel", browser_styles)
+            self.assertIn(b".subtitle-availability", browser_styles)
 
 
 if __name__ == "__main__":

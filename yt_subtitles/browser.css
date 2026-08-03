@@ -1,5 +1,8 @@
 .subtitle-hit-snippet { margin-top: 10px; color: var(--ink); font-size: 14px; line-height: 1.5; }
 .subtitle-hit-snippet mark { background: var(--accent-soft); color: inherit; border-radius: 2px; padding: 0 2px; }
+.subtitle-availability-host { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.subtitle-availability { display: inline-flex; align-items: center; gap: 4px; color: inherit; font: inherit; white-space: nowrap; }
+.subtitle-availability-icon { width: 16px; height: 16px; flex: 0 0 auto; }
 .subtitle-panel { grid-column: 1 / -1; max-width: 1180px; display: block; }
 .subtitle-panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .subtitle-panel-heading h3 { margin: 0; font-size: 20px; }
