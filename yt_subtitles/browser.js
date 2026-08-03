@@ -25,13 +25,24 @@
       .replaceAll('&lt;/mark&gt;', '</mark>');
   }
 
+  function plainSnippet(value) {
+    return String(value || '').replaceAll('<mark>', '').replaceAll('</mark>', '');
+  }
+
   async function fetchSearch({ query, limit, offset }, host) {
     if (!query) return { total: 0, totalIsExact: true, results: [] };
     const payload = await host.requestJson('search', { q: query, limit, offset });
+    const hits = payload.hits || [];
+    const libraryVideos = typeof host.libraryVideos === 'function'
+      ? await host.libraryVideos(hits.map(hit => hit.video_id))
+      : new Map();
     return {
       total: Number(payload.total || 0),
       totalIsExact: payload.totalIsExact !== false,
-      results: payload.hits || [],
+      results: hits.map(hit => ({
+        ...hit,
+        libraryVideo: libraryVideos.get(String(hit.video_id || '')) || null,
+      })),
     };
   }
 
@@ -64,27 +75,35 @@
     const startMs = Number(hit.start_ms || 0);
     const title = String(hit.media_title || '') || videoId;
     const escapeHtml = host.ui.escapeHtml;
-    const card = host.ui.createVideoCard({
-      thumbnailPath: '',
-      progressVideo: {},
+    const details = [
+      `<span>${escapeHtml(timestampLabel(startMs))}</span>`,
+      hit.language_tag ? `<span>${escapeHtml(hit.language_tag)}</span>` : '',
+    ];
+    const options = {
       resultKind: 'Subtitle',
-      title,
-      localUrl: videoId ? host.ui.localVideoHref(videoId) : '',
       externalUrl: videoId ? watchUrl(videoId, startMs) : '',
       badges: hit.is_original ? [{ label: 'Original track' }] : [],
-      details: [
-        `<span>${escapeHtml(timestampLabel(startMs))}</span>`,
-        hit.language_tag ? `<span>${escapeHtml(hit.language_tag)}</span>` : '',
-        videoId ? `<span>${escapeHtml(videoId)}</span>` : '',
-      ],
-      channelHtml: '',
-      watchedHtml: '',
-      sparklineHtml: '',
-    });
-    const snippet = document.createElement('div');
-    snippet.className = 'subtitle-hit-snippet';
-    snippet.innerHTML = snippetHtml(String(hit.snippet || ''), escapeHtml);
-    card.querySelector('.body')?.append(snippet);
+      details,
+      description: plainSnippet(hit.snippet),
+    };
+    const card = hit.libraryVideo && typeof host.ui.createSearchVideoCard === 'function'
+      ? host.ui.createSearchVideoCard(hit.libraryVideo, options)
+      : host.ui.createVideoCard({
+          ...options,
+          thumbnailPath: '',
+          progressVideo: {},
+          title,
+          localUrl: videoId ? host.ui.localVideoHref(videoId) : '',
+          details: [...details, videoId ? `<span>${escapeHtml(videoId)}</span>` : ''],
+          channelHtml: '',
+          watchedHtml: '',
+          sparklineHtml: '',
+        });
+    const snippet = card.querySelector('.description');
+    if (snippet instanceof HTMLElement) {
+      snippet.classList.add('subtitle-hit-snippet');
+      snippet.innerHTML = snippetHtml(String(hit.snippet || ''), escapeHtml);
+    }
     return card;
   }
 
@@ -222,6 +241,16 @@
       forceRelevance: true,
       hashParam: 'subtitles',
       label: 'Subtitles',
+      preset: {
+        id: 'subtitles',
+        label: 'Subtitles',
+        section: 'videos',
+        sort: 'relevance',
+        preserveQuery: true,
+        emptyMessage: ({ query }) => query
+          ? 'No subtitle matches.'
+          : 'Enter a search term to search subtitles.',
+      },
       preferenceKey: 'plugins.subtitles.search',
       renderResult: renderSearchResult,
     },
