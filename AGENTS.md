@@ -24,12 +24,18 @@ standalone subtitle sidecar and first plugin for YT Library.
 
 ## Verification
 
+YT Subtitles intentionally reuses the YT Library virtual environment and does
+not maintain its own `.venv`. Run Python development and verification commands
+with `C:\Users\michael.keenan\personal\YT Library\.venv\Scripts\python.exe`;
+do not use bare `python` or look for a YTS-local interpreter.
+
 Run from the repository root:
 
 ```powershell
-python -m py_compile (Get-ChildItem yt_subtitles,tests -Recurse -Filter *.py | ForEach-Object { $_.FullName })
-python -m unittest discover -s tests -v
-python -m ruff check .
+$python = "C:\Users\michael.keenan\personal\YT Library\.venv\Scripts\python.exe"
+& $python -m py_compile (Get-ChildItem yt_subtitles,tests -Recurse -Filter *.py | ForEach-Object { $_.FullName })
+& $python -m unittest discover -s tests -v
+& $python -m ruff check .
 git diff --check
 ```
 
