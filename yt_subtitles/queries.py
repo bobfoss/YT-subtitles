@@ -220,9 +220,57 @@ def search_subtitles(
     offset: int = 0,
 ) -> dict[str, Any]:
     query = query.strip()
-    match_query = _fts_query(query)
     limit = max(1, min(int(limit), MAX_SEARCH_PAGE_SIZE))
     offset = max(0, int(offset))
+    if not query:
+        conn = connect(db_path, read_only=True)
+        try:
+            total = int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM media_items mi
+                    WHERE mi.service = 'youtube'
+                      AND EXISTS (
+                        SELECT 1
+                        FROM current_media_payloads current
+                        WHERE current.service = mi.service
+                          AND current.media_id = mi.media_id
+                      )
+                    """
+                ).fetchone()[0]
+            )
+            rows = conn.execute(
+                """
+                SELECT mi.media_id AS video_id,
+                       mi.title_snapshot AS media_title,
+                       1 AS catalog_item
+                FROM media_items mi
+                WHERE mi.service = 'youtube'
+                  AND EXISTS (
+                    SELECT 1
+                    FROM current_media_payloads current
+                    WHERE current.service = mi.service
+                      AND current.media_id = mi.media_id
+                  )
+                ORDER BY CASE WHEN mi.title_snapshot = '' THEN 1 ELSE 0 END,
+                         mi.title_snapshot COLLATE NOCASE,
+                         mi.media_id
+                LIMIT ? OFFSET ?
+                """,
+                (limit, offset),
+            ).fetchall()
+            return {
+                "query": query,
+                "limit": limit,
+                "offset": offset,
+                "total": total,
+                "totalIsExact": True,
+                "hits": [dict(row) for row in rows],
+            }
+        finally:
+            conn.close()
+    match_query = _fts_query(query)
     conn = connect(db_path, read_only=True)
     try:
         bounded_total = int(

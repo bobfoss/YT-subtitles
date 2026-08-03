@@ -30,7 +30,6 @@
   }
 
   async function fetchSearch({ query, limit, offset }, host) {
-    if (!query) return { total: 0, totalIsExact: true, results: [] };
     const payload = await host.requestJson('search', { q: query, limit, offset });
     const hits = payload.hits || [];
     const libraryVideos = typeof host.libraryVideos === 'function'
@@ -75,17 +74,23 @@
     const startMs = Number(hit.start_ms || 0);
     const title = String(hit.media_title || '') || videoId;
     const escapeHtml = host.ui.escapeHtml;
-    const details = [
+    const catalogItem = Number(hit.catalog_item || 0) === 1;
+    const searchDetails = [
       `<span>${escapeHtml(timestampLabel(startMs))}</span>`,
       hit.language_tag ? `<span>${escapeHtml(hit.language_tag)}</span>` : '',
     ];
-    const options = {
-      resultKind: 'Subtitle',
-      externalUrl: videoId ? watchUrl(videoId, startMs) : '',
-      badges: hit.is_original ? [{ label: 'Original track' }] : [],
-      details,
-      description: plainSnippet(hit.snippet),
-    };
+    const options = catalogItem
+      ? {
+          resultKind: 'Video',
+          badges: [{ label: 'Subtitles' }],
+        }
+      : {
+          resultKind: 'Subtitle',
+          externalUrl: videoId ? watchUrl(videoId, startMs) : '',
+          badges: hit.is_original ? [{ label: 'Original track' }] : [],
+          details: searchDetails,
+          description: plainSnippet(hit.snippet),
+        };
     const card = hit.libraryVideo && typeof host.ui.createSearchVideoCard === 'function'
       ? host.ui.createSearchVideoCard(hit.libraryVideo, options)
       : host.ui.createVideoCard({
@@ -94,12 +99,19 @@
           progressVideo: {},
           title,
           localUrl: videoId ? host.ui.localVideoHref(videoId) : '',
-          details: [...details, videoId ? `<span>${escapeHtml(videoId)}</span>` : ''],
+          externalUrl: options.externalUrl === undefined
+            ? (videoId ? watchUrl(videoId, 0) : '')
+            : options.externalUrl,
+          details: [
+            ...(options.details || []),
+            videoId ? `<span>${escapeHtml(videoId)}</span>` : '',
+          ],
           channelHtml: '',
           watchedHtml: '',
           sparklineHtml: '',
+          description: options.description || '',
         });
-    const snippet = card.querySelector('.description');
+    const snippet = catalogItem ? null : card.querySelector('.description');
     if (snippet instanceof HTMLElement) {
       snippet.classList.add('subtitle-hit-snippet');
       snippet.innerHTML = snippetHtml(String(hit.snippet || ''), escapeHtml);
@@ -238,6 +250,7 @@
       catalogCount: status => Number(status?.pluginStatus?.database?.mediaCount || 0),
       decorateCoreResults,
       fetch: fetchSearch,
+      fetchEmptyQuery: true,
       forceRelevance: true,
       hashParam: 'subtitles',
       label: 'Subtitles',
@@ -249,7 +262,7 @@
         preserveQuery: true,
         emptyMessage: ({ query }) => query
           ? 'No subtitle matches.'
-          : 'Enter a search term to search subtitles.',
+          : 'No videos with subtitles.',
       },
       preferenceKey: 'plugins.subtitles.search',
       renderResult: renderSearchResult,

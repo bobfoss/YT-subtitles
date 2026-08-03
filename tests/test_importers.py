@@ -186,6 +186,12 @@ class ImporterTests(unittest.TestCase):
                 {hit["video_id"] for hit in results["hits"]},
                 {"LdkPZ8nZBEY", "abcdefghijk"},
             )
+            catalog = search_subtitles(database, "", limit=1, offset=1)
+            self.assertEqual(catalog["total"], 2)
+            self.assertTrue(catalog["totalIsExact"])
+            self.assertEqual(len(catalog["hits"]), 1)
+            self.assertEqual(catalog["hits"][0]["video_id"], "abcdefghijk")
+            self.assertEqual(catalog["hits"][0]["catalog_item"], 1)
             status = database_status(database)
             self.assertEqual(status["mediaCount"], 2)
             self.assertEqual(status["payloadCount"], 1)
