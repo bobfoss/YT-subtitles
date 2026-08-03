@@ -16,9 +16,17 @@ configuration activates it.
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e .
 .\.venv\Scripts\python.exe -m yt_subtitles.cli init
+.\.venv\Scripts\python.exe -m yt_subtitles.cli import-files .\samples --dry-run
 .\.venv\Scripts\python.exe -m yt_subtitles.cli import-files .\samples
 .\.venv\Scripts\python.exe -m yt_subtitles.cli search "resistance history"
 ```
+
+`import-files --dry-run` parses every supported file and reports ignored file
+types, errors, duplicate observations, content deduplication, and expected
+database changes without creating configuration or database files. A real
+directory import performs the same preflight before opening a transaction. If
+any supported file is invalid, nothing is imported. Repeated observations in
+the input and content already present in the database are safely skipped.
 
 `yt_subtitles.config.json`, `yt_subtitles.sqlite3`, and the entire `samples/`
 directory are local-only. Copy `yt_subtitles.config.example.json` when a custom

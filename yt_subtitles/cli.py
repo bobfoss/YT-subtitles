@@ -10,7 +10,11 @@ from typing import Any
 
 from .config import config_path, ensure_config_file, load_config
 from .database import database_status, initialize_database
-from .importers import import_subtitle_files
+from .importers import (
+    SubtitleImportPreflightError,
+    import_subtitle_files,
+    preflight_subtitle_files,
+)
 from .queries import list_video_tracks, search_subtitles
 
 
@@ -27,6 +31,11 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers.add_parser("status", help="Show configured database status")
     import_parser = subparsers.add_parser("import-files", help="Import TTML files")
     import_parser.add_argument("path", type=Path)
+    import_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Parse and report planned changes without writing files or the database",
+    )
     search_parser = subparsers.add_parser("search", help="Search indexed subtitle text")
     search_parser.add_argument("query")
     search_parser.add_argument("--limit", type=int, default=50)
@@ -49,9 +58,33 @@ def main(argv: list[str] | None = None) -> None:
         _print_json(database_status(database))
         return
     if command == "import-files":
+        if args.dry_run:
+            preflight = preflight_subtitle_files(database, args.path)
+            _print_json(
+                {
+                    "database": str(database),
+                    "dryRun": True,
+                    "preflight": preflight,
+                    "status": database_status(database),
+                }
+            )
+            if preflight["errorCount"]:
+                raise SystemExit(2)
+            return
         ensure_config_file(config)
-        imported = import_subtitle_files(database, args.path)
-        _print_json({"database": str(database), "imported": imported, "status": database_status(database)})
+        try:
+            result = import_subtitle_files(database, args.path)
+        except SubtitleImportPreflightError as exc:
+            _print_json(
+                {
+                    "database": str(database),
+                    "imported": [],
+                    "preflight": exc.report,
+                    "status": database_status(database),
+                }
+            )
+            raise SystemExit(2) from None
+        _print_json({"database": str(database), **result, "status": database_status(database)})
         return
     if command == "search":
         _print_json(search_subtitles(database, args.query, limit=args.limit, offset=args.offset))

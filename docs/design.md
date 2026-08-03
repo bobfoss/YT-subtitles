@@ -32,6 +32,14 @@ Source payloads are canonical. Cues, segments, and FTS data are derived and can
 be rebuilt. Source filenames are provenance only; absolute paths are never
 required for portability.
 
+Directory imports are preflighted in full before database writes begin. Exact
+repeated observations within an input are reported and imported once. Track
+labels remain distinct even when they refer to the same content-addressed
+payload, so source identity is preserved without duplicating subtitle text or
+search hits. Re-importing unchanged content does not create revisions or change
+stored timestamps. Non-TTML derivatives such as readable text are reported as
+ignored inputs rather than stored as additional tracks.
+
 The sidecar deliberately does not enforce YouTube's current 11-character ID
 shape in the database. Importers can recognize known filename conventions, but
 stored IDs remain opaque text.
