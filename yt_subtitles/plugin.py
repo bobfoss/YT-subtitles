@@ -1,0 +1,86 @@
+"""YT Library plugin entry point."""
+
+from __future__ import annotations
+
+import urllib.parse
+from pathlib import Path
+from typing import Any
+
+from . import __version__
+from .config import config_path, load_config
+from .database import INTEGRATION_CONTRACT_VERSION, database_status
+from .queries import list_video_tracks, search_subtitles
+
+
+class YTSubtitlesPlugin:
+    plugin_id = "subtitles"
+    plugin_name = "YT Subtitles"
+    plugin_version = __version__
+    plugin_api_version = 1
+    capabilities = frozenset({"subtitle_search", "video_subtitle_tracks"})
+
+    def __init__(self) -> None:
+        self._database_path: Path | None = None
+
+    def start(self, context: Any) -> None:
+        configured_path = str(context.plugin_config.get("config") or "").strip()
+        own_config_path = context.resolve_path(configured_path) if configured_path else None
+        own_config = load_config(own_config_path)
+        self._database_path = config_path(own_config, "database")
+
+    def status(self) -> dict[str, Any]:
+        if self._database_path is None:
+            return {
+                "state": "stopped",
+                "message": "Plugin has not been started",
+            }
+        status = database_status(self._database_path)
+        state = "ready" if status.get("available") else "unavailable"
+        if status.get("available") and status.get("integrationContractVersion") != INTEGRATION_CONTRACT_VERSION:
+            state = "incompatible"
+        return {
+            "state": state,
+            "capabilities": sorted(self.capabilities),
+            "database": status,
+        }
+
+    def handle_api(
+        self,
+        method: str,
+        path: str,
+        query: dict[str, list[str]],
+    ) -> tuple[int, Any] | None:
+        if method != "GET":
+            return None
+        status = self.status()
+        if path == "status":
+            return 200, status
+        if status["state"] != "ready" or self._database_path is None:
+            return 503, {
+                "error": "YT Subtitles is not ready",
+                "plugin": status,
+            }
+        if path.startswith("videos/") and path.endswith("/tracks"):
+            video_id = urllib.parse.unquote(path[len("videos/") : -len("/tracks")])
+            return 200, list_video_tracks(self._database_path, video_id)
+        if path == "search":
+            search_query = (query.get("q") or [""])[0]
+            try:
+                limit = int((query.get("limit") or ["50"])[0] or 50)
+                offset = int((query.get("offset") or ["0"])[0] or 0)
+                return 200, search_subtitles(
+                    self._database_path,
+                    search_query,
+                    limit=limit,
+                    offset=offset,
+                )
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
+        return None
+
+    def shutdown(self) -> None:
+        self._database_path = None
+
+
+def create_plugin() -> YTSubtitlesPlugin:
+    return YTSubtitlesPlugin()

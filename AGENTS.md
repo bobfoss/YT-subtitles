@@ -1,0 +1,33 @@
+# Repository Guidelines
+
+Read this file at the start of every chat in this repository. This is the
+standalone subtitle sidecar and first plugin for YT Library.
+
+## Working Agreement
+
+- Prefer Python implementations and the standard library where practical.
+- Inspect `git status` before editing and preserve unrelated work.
+- Keep the subtitle database, captured subtitle files, and local configuration
+  out of Git. The entire `samples/` directory is private runtime input.
+- The project owns its database schema and migrations. YT Library must never
+  initialize, migrate, or write this database.
+- Keep the plugin optional. Import, configuration, database, or runtime errors
+  must not prevent YT Library from starting.
+- Treat YouTube video IDs and filenames as shell-hostile strings, including IDs
+  beginning with `-` and filenames containing spaces.
+- Store exact timestamps in UTC using ISO 8601 with `Z`.
+- Commit each coherent, verified change with a substantive body. Push only when
+  explicitly requested.
+
+## Verification
+
+Run from the repository root:
+
+```powershell
+python -m py_compile (Get-ChildItem yt_subtitles,tests -Recurse -Filter *.py | ForEach-Object { $_.FullName })
+python -m unittest discover -s tests -v
+python -m ruff check .
+git diff --check
+```
+
+This project has no `ENVIRONMENT.md`.
