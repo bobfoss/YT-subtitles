@@ -1,14 +1,22 @@
 PRAGMA foreign_keys = ON;
 
-CREATE TABLE IF NOT EXISTS schema_migrations (
-  version INTEGER PRIMARY KEY,
-  applied_at TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS sidecar_metadata (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
-);
+) WITHOUT ROWID;
+
+CREATE TABLE IF NOT EXISTS catalog_stats (
+  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+  media_count INTEGER NOT NULL DEFAULT 0 CHECK (media_count >= 0),
+  track_count INTEGER NOT NULL DEFAULT 0 CHECK (track_count >= 0),
+  payload_count INTEGER NOT NULL DEFAULT 0 CHECK (payload_count >= 0),
+  revision_count INTEGER NOT NULL DEFAULT 0 CHECK (revision_count >= 0),
+  cue_count INTEGER NOT NULL DEFAULT 0 CHECK (cue_count >= 0),
+  segment_count INTEGER NOT NULL DEFAULT 0 CHECK (segment_count >= 0),
+  source_byte_count INTEGER NOT NULL DEFAULT 0 CHECK (source_byte_count >= 0),
+  stored_byte_count INTEGER NOT NULL DEFAULT 0 CHECK (stored_byte_count >= 0),
+  updated_at TEXT NOT NULL
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS media_items (
   service TEXT NOT NULL,
@@ -16,16 +24,22 @@ CREATE TABLE IF NOT EXISTS media_items (
   title_snapshot TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL,
   PRIMARY KEY (service, media_id)
-);
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS subtitle_payloads (
   content_sha256 TEXT PRIMARY KEY,
   source_format TEXT NOT NULL,
-  raw_text TEXT NOT NULL,
+  payload_encoding TEXT NOT NULL DEFAULT 'binary',
+  compression TEXT NOT NULL CHECK (compression IN ('zlib')),
+  payload_blob BLOB NOT NULL,
   byte_length INTEGER NOT NULL CHECK (byte_length >= 0),
+  cue_count INTEGER NOT NULL CHECK (cue_count > 0),
+  segment_count INTEGER NOT NULL CHECK (segment_count > 0),
   created_at TEXT NOT NULL,
-  CHECK (length(content_sha256) = 64)
-);
+  CHECK (length(content_sha256) = 64),
+  CHECK (typeof(payload_blob) = 'blob'),
+  CHECK (length(payload_blob) > 0)
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS subtitle_tracks (
   track_id INTEGER PRIMARY KEY,
@@ -70,17 +84,22 @@ CREATE TABLE IF NOT EXISTS subtitle_revisions (
     ON DELETE RESTRICT
 );
 
-CREATE TABLE IF NOT EXISTS subtitle_cues (
+CREATE TABLE IF NOT EXISTS current_media_payloads (
+  service TEXT NOT NULL,
+  media_id TEXT NOT NULL,
   content_sha256 TEXT NOT NULL,
-  cue_index INTEGER NOT NULL CHECK (cue_index >= 0),
-  start_ms INTEGER NOT NULL CHECK (start_ms >= 0),
-  end_ms INTEGER NOT NULL CHECK (end_ms >= start_ms),
-  text TEXT NOT NULL,
-  PRIMARY KEY (content_sha256, cue_index),
+  preferred_track_id INTEGER NOT NULL,
+  PRIMARY KEY (service, media_id, content_sha256),
+  FOREIGN KEY (service, media_id)
+    REFERENCES media_items(service, media_id)
+    ON DELETE CASCADE,
   FOREIGN KEY (content_sha256)
     REFERENCES subtitle_payloads(content_sha256)
+    ON DELETE CASCADE,
+  FOREIGN KEY (preferred_track_id)
+    REFERENCES subtitle_tracks(track_id)
     ON DELETE CASCADE
-);
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS subtitle_search_segments (
   segment_id INTEGER PRIMARY KEY,
@@ -120,11 +139,7 @@ AFTER UPDATE ON subtitle_search_segments BEGIN
   INSERT INTO subtitle_search_fts(rowid, text) VALUES (new.segment_id, new.text);
 END;
 
-CREATE INDEX IF NOT EXISTS idx_subtitle_tracks_media
-  ON subtitle_tracks(service, media_id);
 CREATE INDEX IF NOT EXISTS idx_subtitle_revisions_payload
   ON subtitle_revisions(content_sha256);
-CREATE INDEX IF NOT EXISTS idx_subtitle_cues_time
-  ON subtitle_cues(content_sha256, start_ms);
-CREATE INDEX IF NOT EXISTS idx_subtitle_segments_payload_time
-  ON subtitle_search_segments(content_sha256, start_ms);
+CREATE INDEX IF NOT EXISTS idx_current_media_payloads_payload
+  ON current_media_payloads(content_sha256, service, media_id);

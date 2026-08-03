@@ -8,7 +8,7 @@ from typing import Any
 
 from . import __version__
 from .config import config_path, load_config
-from .database import INTEGRATION_CONTRACT_VERSION, database_status
+from .database import INTEGRATION_CONTRACT_VERSION, SCHEMA_VERSION, database_status
 from .queries import list_video_tracks, search_subtitles
 
 
@@ -35,8 +35,11 @@ class YTSubtitlesPlugin:
                 "message": "Plugin has not been started",
             }
         status = database_status(self._database_path)
-        state = "ready" if status.get("available") else "unavailable"
-        if status.get("available") and status.get("integrationContractVersion") != INTEGRATION_CONTRACT_VERSION:
+        state = "ready" if status.get("available") and status.get("compatible") else "unavailable"
+        if status.get("available") and (
+            status.get("schemaVersion") != SCHEMA_VERSION
+            or status.get("integrationContractVersion") != INTEGRATION_CONTRACT_VERSION
+        ):
             state = "incompatible"
         return {
             "state": state,

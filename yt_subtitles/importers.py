@@ -1,4 +1,4 @@
-"""Subtitle file importers and derived search-segment construction."""
+"""Scalable subtitle file inspection, import, and search projection building."""
 
 from __future__ import annotations
 
@@ -10,28 +10,32 @@ import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Iterator, Sequence, TypeVar
 
-from .database import connect, initialize_database, utc_now
+from .database import connect, database_status, initialize_database, utc_now
+from .payloads import PAYLOAD_COMPRESSION, compress_payload
 
 
 SUPPORTED_EXTENSIONS = frozenset({".ttml"})
+DEFAULT_IMPORT_BATCH_SIZE = 250
+MAX_REPORT_EXAMPLES = 100
 YOUTUBE_FILENAME = re.compile(
     r"^(?P<title>.+) \[(?P<video_id>[A-Za-z0-9_-]{11})\]\."
     r"(?P<track_key>[^.]+)\.(?P<format>ttml)$",
     re.IGNORECASE,
 )
 UNIT_TIME = re.compile(r"^(?P<value>\d+(?:\.\d+)?)(?P<unit>h|m|s|ms)$")
+T = TypeVar("T")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SubtitleCue:
     start_ms: int
     end_ms: int
     text: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SubtitleFileIdentity:
     title: str
     video_id: str
@@ -39,16 +43,24 @@ class SubtitleFileIdentity:
     source_format: str
 
 
-@dataclass(frozen=True)
-class PreparedSubtitleFile:
+@dataclass(frozen=True, slots=True)
+class SubtitlePayloadAnalysis:
+    language_tag: str
+    cue_count: int
+    segment_count: int
+    stored_byte_length: int
+
+
+@dataclass(frozen=True, slots=True)
+class SubtitleFilePlan:
     path: Path
     identity: SubtitleFileIdentity
-    raw_text: str
     byte_length: int
+    stored_byte_length: int
     content_sha256: str
     language_tag: str
-    cues: tuple[SubtitleCue, ...]
-    segments: tuple[SubtitleCue, ...]
+    cue_count: int
+    segment_count: int
 
     @property
     def track_identity(self) -> tuple[str, str, str, str, str, str]:
@@ -64,6 +76,51 @@ class PreparedSubtitleFile:
     @property
     def observation_identity(self) -> tuple[tuple[str, str, str, str, str, str], str]:
         return (self.track_identity, self.content_sha256)
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedSubtitleFile:
+    plan: SubtitleFilePlan
+    payload_blob: bytes
+    segments: tuple[SubtitleCue, ...]
+
+
+@dataclass(slots=True)
+class ImportDelta:
+    media_count: int = 0
+    track_count: int = 0
+    payload_count: int = 0
+    revision_count: int = 0
+    cue_count: int = 0
+    segment_count: int = 0
+    source_byte_count: int = 0
+    stored_byte_count: int = 0
+
+    def add_result(self, result: dict[str, object]) -> None:
+        self.media_count += int(bool(result["mediaInserted"]))
+        self.track_count += int(bool(result["trackInserted"]))
+        self.revision_count += int(bool(result["revisionInserted"]))
+        if result["payloadInserted"]:
+            self.payload_count += 1
+            self.cue_count += int(result["cueCount"])
+            self.segment_count += int(result["segmentCount"])
+            self.source_byte_count += int(result["byteLength"])
+            self.stored_byte_count += int(result["storedByteLength"])
+
+    def merge(self, other: ImportDelta) -> None:
+        for field_name in self.__dataclass_fields__:
+            setattr(self, field_name, getattr(self, field_name) + getattr(other, field_name))
+
+    def has_changes(self) -> bool:
+        return any(getattr(self, field_name) for field_name in self.__dataclass_fields__)
+
+    def row_counts(self) -> dict[str, int]:
+        return {
+            "mediaItems": self.media_count,
+            "tracks": self.track_count,
+            "payloads": self.payload_count,
+            "revisions": self.revision_count,
+        }
 
 
 class SubtitleImportPreflightError(ValueError):
@@ -173,22 +230,93 @@ def build_search_segments(
     return segments
 
 
+def _analyze_payload(
+    raw_bytes: bytes,
+) -> tuple[SubtitlePayloadAnalysis, tuple[SubtitleCue, ...], bytes]:
+    language_tag, cues = parse_ttml(raw_bytes)
+    segments = tuple(build_search_segments(cues))
+    payload_blob = compress_payload(raw_bytes)
+    return (
+        SubtitlePayloadAnalysis(
+            language_tag=language_tag,
+            cue_count=len(cues),
+            segment_count=len(segments),
+            stored_byte_length=len(payload_blob),
+        ),
+        segments,
+        payload_blob,
+    )
+
+
+def _inspect_subtitle_file(
+    subtitle_path: Path | str,
+    payload_cache: dict[str, SubtitlePayloadAnalysis] | None = None,
+) -> SubtitleFilePlan:
+    file_path = Path(subtitle_path).resolve()
+    identity = parse_filename(file_path)
+    raw_bytes = file_path.read_bytes()
+    content_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    analysis = payload_cache.get(content_sha256) if payload_cache is not None else None
+    if analysis is None:
+        analysis, _, _ = _analyze_payload(raw_bytes)
+        if payload_cache is not None:
+            payload_cache[content_sha256] = analysis
+    return SubtitleFilePlan(
+        path=file_path,
+        identity=identity,
+        byte_length=len(raw_bytes),
+        stored_byte_length=analysis.stored_byte_length,
+        content_sha256=content_sha256,
+        language_tag=analysis.language_tag,
+        cue_count=analysis.cue_count,
+        segment_count=analysis.segment_count,
+    )
+
+
+def _prepare_subtitle_plan(
+    plan: SubtitleFilePlan,
+    payload_cache: dict[str, tuple[bytes, tuple[SubtitleCue, ...]]] | None = None,
+) -> PreparedSubtitleFile:
+    identity = parse_filename(plan.path)
+    raw_bytes = plan.path.read_bytes()
+    content_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    if identity != plan.identity or len(raw_bytes) != plan.byte_length or content_sha256 != plan.content_sha256:
+        raise RuntimeError(f"Subtitle file changed after preflight: {plan.path}")
+    cached = payload_cache.get(content_sha256) if payload_cache is not None else None
+    if cached is None:
+        language_tag, cues = parse_ttml(raw_bytes)
+        segments = tuple(build_search_segments(cues))
+        payload_blob = compress_payload(raw_bytes)
+        if (
+            language_tag != plan.language_tag
+            or len(cues) != plan.cue_count
+            or len(segments) != plan.segment_count
+            or len(payload_blob) != plan.stored_byte_length
+        ):
+            raise RuntimeError(f"Subtitle analysis changed after preflight: {plan.path}")
+        cached = (payload_blob, segments)
+        if payload_cache is not None:
+            payload_cache[content_sha256] = cached
+    return PreparedSubtitleFile(plan=plan, payload_blob=cached[0], segments=cached[1])
+
+
 def _prepare_subtitle_file(subtitle_path: Path | str) -> PreparedSubtitleFile:
     file_path = Path(subtitle_path).resolve()
     identity = parse_filename(file_path)
     raw_bytes = file_path.read_bytes()
-    raw_text = raw_bytes.decode("utf-8-sig")
-    language_tag, cues = parse_ttml(raw_bytes)
-    return PreparedSubtitleFile(
+    content_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+    analysis, segments, payload_blob = _analyze_payload(raw_bytes)
+    plan = SubtitleFilePlan(
         path=file_path,
         identity=identity,
-        raw_text=raw_text,
         byte_length=len(raw_bytes),
-        content_sha256=hashlib.sha256(raw_bytes).hexdigest(),
-        language_tag=language_tag,
-        cues=tuple(cues),
-        segments=tuple(build_search_segments(cues)),
+        stored_byte_length=analysis.stored_byte_length,
+        content_sha256=content_sha256,
+        language_tag=analysis.language_tag,
+        cue_count=analysis.cue_count,
+        segment_count=analysis.segment_count,
     )
+    return PreparedSubtitleFile(plan=plan, payload_blob=payload_blob, segments=segments)
 
 
 def _input_files(path: Path | str) -> list[Path]:
@@ -200,9 +328,9 @@ def _input_files(path: Path | str) -> list[Path]:
     return sorted(candidate for candidate in target.rglob("*") if candidate.is_file())
 
 
-def _prepare_subtitle_files(
+def _inspect_subtitle_files(
     path: Path | str,
-) -> tuple[list[PreparedSubtitleFile], list[dict[str, str]], list[Path]]:
+) -> tuple[list[SubtitleFilePlan], list[dict[str, str]], list[Path]]:
     input_files = _input_files(path)
     files = [
         candidate
@@ -211,11 +339,12 @@ def _prepare_subtitle_files(
     ]
     if not files:
         raise ValueError(f"No supported subtitle files found: {path}")
-    prepared: list[PreparedSubtitleFile] = []
+    plans: list[SubtitleFilePlan] = []
     errors: list[dict[str, str]] = []
+    payload_cache: dict[str, SubtitlePayloadAnalysis] = {}
     for file_path in files:
         try:
-            prepared.append(_prepare_subtitle_file(file_path))
+            plans.append(_inspect_subtitle_file(file_path, payload_cache))
         except Exception as exc:
             errors.append(
                 {
@@ -224,11 +353,17 @@ def _prepare_subtitle_files(
                     "error": str(exc),
                 }
             )
-    return prepared, errors, input_files
+    return plans, errors, input_files
+
+
+def _chunks(values: Sequence[T], size: int = 800) -> Iterator[Sequence[T]]:
+    for start in range(0, len(values), size):
+        yield values[start : start + size]
 
 
 def _database_inventory(
     db_path: Path | str,
+    plans: Sequence[SubtitleFilePlan],
 ) -> tuple[
     set[tuple[str, str]],
     set[str],
@@ -238,39 +373,76 @@ def _database_inventory(
     path = Path(db_path).resolve()
     if not path.is_file():
         return set(), set(), {}, set()
+    status = database_status(path)
+    if not status.get("available") or not status.get("compatible"):
+        raise RuntimeError(str(status.get("message") or "Subtitle database is incompatible"))
+    media_ids = sorted({plan.identity.video_id for plan in plans})
+    content_hashes = sorted({plan.content_sha256 for plan in plans})
     conn = connect(path, read_only=True)
     try:
-        media = {
-            (str(row["service"]), str(row["media_id"]))
-            for row in conn.execute("SELECT service, media_id FROM media_items")
-        }
-        payloads = {
-            str(row["content_sha256"])
-            for row in conn.execute("SELECT content_sha256 FROM subtitle_payloads")
-        }
-        tracks = {
-            (
-                str(row["service"]),
-                str(row["media_id"]),
-                str(row["source"]),
-                str(row["source_track_key"]),
-                str(row["language_tag"]),
-                str(row["track_kind"]),
-            ): int(row["track_id"])
+        media: set[tuple[str, str]] = set()
+        tracks: dict[tuple[str, str, str, str, str, str], int] = {}
+        payloads: set[str] = set()
+        revisions: set[tuple[int, str]] = set()
+        for batch in _chunks(media_ids):
+            placeholders = ",".join("?" for _ in batch)
+            media.update(
+                (str(row["service"]), str(row["media_id"]))
+                for row in conn.execute(
+                    f"""
+                    SELECT service, media_id
+                    FROM media_items
+                    WHERE service = 'youtube' AND media_id IN ({placeholders})
+                    """,
+                    list(batch),
+                )
+            )
             for row in conn.execute(
-                """
+                f"""
                 SELECT track_id, service, media_id, source, source_track_key,
                        language_tag, track_kind
                 FROM subtitle_tracks
-                """
+                WHERE service = 'youtube' AND media_id IN ({placeholders})
+                """,
+                list(batch),
+            ):
+                tracks[
+                    (
+                        str(row["service"]),
+                        str(row["media_id"]),
+                        str(row["source"]),
+                        str(row["source_track_key"]),
+                        str(row["language_tag"]),
+                        str(row["track_kind"]),
+                    )
+                ] = int(row["track_id"])
+        for batch in _chunks(content_hashes):
+            placeholders = ",".join("?" for _ in batch)
+            payloads.update(
+                str(row["content_sha256"])
+                for row in conn.execute(
+                    f"""
+                    SELECT content_sha256
+                    FROM subtitle_payloads
+                    WHERE content_sha256 IN ({placeholders})
+                    """,
+                    list(batch),
+                )
             )
-        }
-        revisions = {
-            (int(row["track_id"]), str(row["content_sha256"]))
-            for row in conn.execute(
-                "SELECT track_id, content_sha256 FROM subtitle_revisions"
+        track_ids = sorted(tracks.values())
+        for batch in _chunks(track_ids):
+            placeholders = ",".join("?" for _ in batch)
+            revisions.update(
+                (int(row["track_id"]), str(row["content_sha256"]))
+                for row in conn.execute(
+                    f"""
+                    SELECT track_id, content_sha256
+                    FROM subtitle_revisions
+                    WHERE track_id IN ({placeholders})
+                    """,
+                    list(batch),
+                )
             )
-        }
         return media, payloads, tracks, revisions
     finally:
         conn.close()
@@ -279,26 +451,26 @@ def _database_inventory(
 def _build_preflight_report(
     db_path: Path | str,
     path: Path | str,
-    prepared: list[PreparedSubtitleFile],
+    plans: list[SubtitleFilePlan],
     errors: list[dict[str, str]],
     input_files: list[Path],
 ) -> dict[str, object]:
     observation_groups: dict[
         tuple[tuple[str, str, str, str, str, str], str],
-        list[PreparedSubtitleFile],
+        list[SubtitleFilePlan],
     ] = defaultdict(list)
-    for item in prepared:
-        observation_groups[item.observation_identity].append(item)
-    unique_items = [items[0] for items in observation_groups.values()]
-    unique_payload_items = {
-        item.content_sha256: item for item in unique_items
-    }.values()
-    media_keys = {("youtube", item.identity.video_id) for item in unique_items}
-    track_keys = {item.track_identity for item in unique_items}
-    payload_keys = {item.content_sha256 for item in unique_items}
-    revision_keys = {item.observation_identity for item in unique_items}
+    for plan in plans:
+        observation_groups[plan.observation_identity].append(plan)
+    unique_plans = [group[0] for group in observation_groups.values()]
+    unique_payload_plans = {
+        plan.content_sha256: plan for plan in unique_plans
+    }
+    media_keys = {("youtube", plan.identity.video_id) for plan in unique_plans}
+    track_keys = {plan.track_identity for plan in unique_plans}
+    payload_keys = set(unique_payload_plans)
+    revision_keys = {plan.observation_identity for plan in unique_plans}
     existing_media, existing_payloads, existing_tracks, existing_revisions = (
-        _database_inventory(db_path)
+        _database_inventory(db_path, unique_plans)
     )
     new_revision_count = sum(
         1
@@ -306,48 +478,71 @@ def _build_preflight_report(
         if track_key not in existing_tracks
         or (existing_tracks[track_key], content_sha256) not in existing_revisions
     )
-    duplicate_groups = []
-    for (_, content_sha256), items in observation_groups.items():
-        if len(items) < 2:
+    duplicate_groups: list[dict[str, object]] = []
+    for (_, content_sha256), group in observation_groups.items():
+        if len(group) < 2:
             continue
-        duplicate_groups.append(
-            {
-                "videoId": items[0].identity.video_id,
-                "trackKey": items[0].identity.track_key,
-                "languageTag": items[0].language_tag,
-                "contentSha256": content_sha256,
-                "paths": [str(item.path) for item in items],
-            }
-        )
+        if len(duplicate_groups) < MAX_REPORT_EXAMPLES:
+            duplicate_groups.append(
+                {
+                    "videoId": group[0].identity.video_id,
+                    "trackKey": group[0].identity.track_key,
+                    "languageTag": group[0].language_tag,
+                    "contentSha256": content_sha256,
+                    "paths": [str(plan.path) for plan in group],
+                }
+            )
     ignored_files = [
         file_path
         for file_path in input_files
         if file_path.suffix.casefold() not in SUPPORTED_EXTENSIONS
     ]
+    source_byte_count = sum(plan.byte_length for plan in unique_payload_plans.values())
+    stored_byte_count = sum(
+        plan.stored_byte_length for plan in unique_payload_plans.values()
+    )
+    duplicate_observation_count = len(plans) - len(unique_plans)
     return {
         "inputPath": str(Path(path).resolve()),
         "databasePath": str(Path(db_path).resolve()),
         "databaseExists": Path(db_path).resolve().is_file(),
         "inputFileCount": len(input_files),
-        "supportedFileCount": len(prepared) + len(errors),
+        "supportedFileCount": len(plans) + len(errors),
         "ignoredFileCount": len(ignored_files),
         "ignoredExtensions": dict(
-            sorted(Counter(file_path.suffix.casefold() or "(none)" for file_path in ignored_files).items())
+            sorted(
+                Counter(
+                    file_path.suffix.casefold() or "(none)"
+                    for file_path in ignored_files
+                ).items()
+            )
         ),
-        "readyFileCount": len(prepared),
+        "readyFileCount": len(plans),
         "errorCount": len(errors),
         "errors": errors,
         "uniqueVideoCount": len(media_keys),
         "trackFileCounts": dict(
-            sorted(Counter(item.identity.track_key for item in prepared).items())
+            sorted(Counter(plan.identity.track_key for plan in plans).items())
         ),
         "uniqueTrackCount": len(track_keys),
         "uniquePayloadCount": len(payload_keys),
         "uniqueRevisionCount": len(revision_keys),
-        "cueCount": sum(len(item.cues) for item in unique_payload_items),
-        "segmentCount": sum(len(item.segments) for item in unique_payload_items),
-        "duplicateObservationCount": len(prepared) - len(unique_items),
+        "cueCount": sum(plan.cue_count for plan in unique_payload_plans.values()),
+        "segmentCount": sum(
+            plan.segment_count for plan in unique_payload_plans.values()
+        ),
+        "sourceByteCount": source_byte_count,
+        "storedByteCount": stored_byte_count,
+        "compressionRatio": (
+            round(stored_byte_count / source_byte_count, 4)
+            if source_byte_count
+            else 0.0
+        ),
+        "duplicateObservationCount": duplicate_observation_count,
         "duplicateObservations": duplicate_groups,
+        "duplicateObservationsTruncated": (
+            duplicate_observation_count > len(duplicate_groups)
+        ),
         "plannedChanges": {
             "mediaItems": len(media_keys - existing_media),
             "tracks": len(track_keys - set(existing_tracks)),
@@ -364,8 +559,8 @@ def _build_preflight_report(
 
 
 def preflight_subtitle_files(db_path: Path | str, path: Path | str) -> dict[str, object]:
-    prepared, errors, input_files = _prepare_subtitle_files(path)
-    return _build_preflight_report(db_path, path, prepared, errors, input_files)
+    plans, errors, input_files = _inspect_subtitle_files(path)
+    return _build_preflight_report(db_path, path, plans, errors, input_files)
 
 
 def _write_prepared_subtitle_file(
@@ -374,7 +569,8 @@ def _write_prepared_subtitle_file(
     *,
     now: str,
 ) -> dict[str, object]:
-    identity = prepared.identity
+    plan = prepared.plan
+    identity = plan.identity
     is_original = 1 if identity.track_key.casefold().endswith("-orig") else None
     media_inserted = (
         conn.execute(
@@ -403,14 +599,18 @@ def _write_prepared_subtitle_file(
         conn.execute(
             """
             INSERT OR IGNORE INTO subtitle_payloads(
-              content_sha256, source_format, raw_text, byte_length, created_at
-            ) VALUES (?, ?, ?, ?, ?)
+              content_sha256, source_format, payload_encoding, compression,
+              payload_blob, byte_length, cue_count, segment_count, created_at
+            ) VALUES (?, ?, 'binary', ?, ?, ?, ?, ?, ?)
             """,
             (
-                prepared.content_sha256,
+                plan.content_sha256,
                 identity.source_format,
-                prepared.raw_text,
-                prepared.byte_length,
+                PAYLOAD_COMPRESSION,
+                sqlite3.Binary(prepared.payload_blob),
+                plan.byte_length,
+                plan.cue_count,
+                plan.segment_count,
                 now,
             ),
         ).rowcount
@@ -427,7 +627,7 @@ def _write_prepared_subtitle_file(
             (
                 identity.video_id,
                 identity.track_key,
-                prepared.language_tag,
+                plan.language_tag,
                 is_original,
                 now,
                 now,
@@ -446,7 +646,7 @@ def _write_prepared_subtitle_file(
           AND language_tag = ?
           AND track_kind = 'unknown'
         """,
-        (identity.video_id, identity.track_key, prepared.language_tag),
+        (identity.video_id, identity.track_key, plan.language_tag),
     ).fetchone()
     track_id = int(track_row["track_id"])
     track_metadata_updated = False
@@ -472,9 +672,9 @@ def _write_prepared_subtitle_file(
             """,
             (
                 track_id,
-                prepared.content_sha256,
+                plan.content_sha256,
                 now,
-                prepared.path.name,
+                plan.path.name,
                 provenance,
             ),
         ).rowcount
@@ -487,7 +687,7 @@ def _write_prepared_subtitle_file(
             FROM subtitle_revisions
             WHERE track_id = ? AND content_sha256 = ?
             """,
-            (track_id, prepared.content_sha256),
+            (track_id, plan.content_sha256),
         ).fetchone()[0]
     )
     current_revision_updated = (
@@ -505,30 +705,13 @@ def _write_prepared_subtitle_file(
     if payload_inserted:
         conn.executemany(
             """
-            INSERT INTO subtitle_cues(
-              content_sha256, cue_index, start_ms, end_ms, text
-            ) VALUES (?, ?, ?, ?, ?)
-            """,
-            [
-                (
-                    prepared.content_sha256,
-                    index,
-                    cue.start_ms,
-                    cue.end_ms,
-                    cue.text,
-                )
-                for index, cue in enumerate(prepared.cues)
-            ],
-        )
-        conn.executemany(
-            """
             INSERT INTO subtitle_search_segments(
               content_sha256, segment_index, start_ms, end_ms, text
             ) VALUES (?, ?, ?, ?, ?)
             """,
             [
                 (
-                    prepared.content_sha256,
+                    plan.content_sha256,
                     index,
                     segment.start_ms,
                     segment.end_ms,
@@ -538,20 +721,104 @@ def _write_prepared_subtitle_file(
             ],
         )
     return {
-        "path": str(prepared.path),
+        "path": str(plan.path),
         "videoId": identity.video_id,
         "trackKey": identity.track_key,
-        "languageTag": prepared.language_tag,
-        "contentSha256": prepared.content_sha256,
+        "languageTag": plan.language_tag,
+        "contentSha256": plan.content_sha256,
         "mediaInserted": media_inserted,
         "mediaUpdated": media_updated,
         "trackInserted": track_inserted,
         "trackUpdated": track_metadata_updated or current_revision_updated,
         "payloadInserted": payload_inserted,
         "revisionInserted": revision_inserted,
-        "cueCount": len(prepared.cues),
-        "segmentCount": len(prepared.segments),
+        "byteLength": plan.byte_length,
+        "storedByteLength": plan.stored_byte_length,
+        "cueCount": plan.cue_count,
+        "segmentCount": plan.segment_count,
     }
+
+
+def _refresh_current_media_payloads(
+    conn: sqlite3.Connection,
+    video_ids: Iterable[str],
+) -> None:
+    for video_id in sorted(set(video_ids)):
+        conn.execute(
+            "DELETE FROM current_media_payloads WHERE service = 'youtube' AND media_id = ?",
+            (video_id,),
+        )
+        conn.execute(
+            """
+            INSERT INTO current_media_payloads(
+              service, media_id, content_sha256, preferred_track_id
+            )
+            SELECT t.service,
+                   t.media_id,
+                   r.content_sha256,
+                   COALESCE(
+                     MIN(CASE WHEN t.is_original = 1 THEN t.track_id END),
+                     MIN(t.track_id)
+                   ) AS preferred_track_id
+            FROM subtitle_tracks t
+            JOIN subtitle_revisions r ON r.revision_id = t.current_revision_id
+            WHERE t.service = 'youtube' AND t.media_id = ?
+            GROUP BY t.service, t.media_id, r.content_sha256
+            """,
+            (video_id,),
+        )
+
+
+def _update_catalog_stats(
+    conn: sqlite3.Connection,
+    delta: ImportDelta,
+    *,
+    now: str,
+) -> None:
+    if not delta.has_changes():
+        return
+    updated = conn.execute(
+        """
+        UPDATE catalog_stats
+        SET media_count = media_count + ?,
+            track_count = track_count + ?,
+            payload_count = payload_count + ?,
+            revision_count = revision_count + ?,
+            cue_count = cue_count + ?,
+            segment_count = segment_count + ?,
+            source_byte_count = source_byte_count + ?,
+            stored_byte_count = stored_byte_count + ?,
+            updated_at = ?
+        WHERE singleton = 1
+        """,
+        (
+            delta.media_count,
+            delta.track_count,
+            delta.payload_count,
+            delta.revision_count,
+            delta.cue_count,
+            delta.segment_count,
+            delta.source_byte_count,
+            delta.stored_byte_count,
+            now,
+        ),
+    ).rowcount
+    if updated != 1:
+        raise RuntimeError("Subtitle catalog statistics row is missing")
+
+
+def _result_changed(result: dict[str, object]) -> bool:
+    return any(
+        bool(result[key])
+        for key in (
+            "mediaInserted",
+            "mediaUpdated",
+            "trackInserted",
+            "trackUpdated",
+            "payloadInserted",
+            "revisionInserted",
+        )
+    )
 
 
 def import_subtitle_file(db_path: Path | str, subtitle_path: Path | str) -> dict[str, object]:
@@ -559,8 +826,15 @@ def import_subtitle_file(db_path: Path | str, subtitle_path: Path | str) -> dict
     initialize_database(db_path)
     conn = connect(db_path)
     try:
+        now = utc_now()
         with conn:
-            return _write_prepared_subtitle_file(conn, prepared, now=utc_now())
+            result = _write_prepared_subtitle_file(conn, prepared, now=now)
+            if _result_changed(result):
+                _refresh_current_media_payloads(conn, [prepared.plan.identity.video_id])
+            delta = ImportDelta()
+            delta.add_result(result)
+            _update_catalog_stats(conn, delta, now=now)
+            return result
     finally:
         conn.close()
 
@@ -573,41 +847,84 @@ def subtitle_files(path: Path | str) -> list[Path]:
     ]
 
 
-def import_subtitle_files(db_path: Path | str, path: Path | str) -> dict[str, object]:
-    prepared, errors, input_files = _prepare_subtitle_files(path)
-    preflight = _build_preflight_report(db_path, path, prepared, errors, input_files)
+def import_subtitle_files(
+    db_path: Path | str,
+    path: Path | str,
+    *,
+    batch_size: int = DEFAULT_IMPORT_BATCH_SIZE,
+) -> dict[str, object]:
+    batch_size = int(batch_size)
+    if batch_size < 1 or batch_size > 5_000:
+        raise ValueError("Import batch size must be between 1 and 5000")
+    plans, errors, input_files = _inspect_subtitle_files(path)
+    preflight = _build_preflight_report(db_path, path, plans, errors, input_files)
     if errors:
         raise SubtitleImportPreflightError(preflight)
-    unique_items: list[PreparedSubtitleFile] = []
+    unique_plans: list[SubtitleFilePlan] = []
     skipped_duplicates: list[dict[str, object]] = []
     seen: set[tuple[tuple[str, str, str, str, str, str], str]] = set()
-    for item in prepared:
-        if item.observation_identity in seen:
-            skipped_duplicates.append(
-                {
-                    "path": str(item.path),
-                    "videoId": item.identity.video_id,
-                    "trackKey": item.identity.track_key,
-                    "contentSha256": item.content_sha256,
-                    "reason": "duplicate-observation-in-input",
-                }
-            )
+    for plan in plans:
+        if plan.observation_identity in seen:
+            if len(skipped_duplicates) < MAX_REPORT_EXAMPLES:
+                skipped_duplicates.append(
+                    {
+                        "path": str(plan.path),
+                        "videoId": plan.identity.video_id,
+                        "trackKey": plan.identity.track_key,
+                        "contentSha256": plan.content_sha256,
+                        "reason": "duplicate-observation-in-input",
+                    }
+                )
             continue
-        seen.add(item.observation_identity)
-        unique_items.append(item)
+        seen.add(plan.observation_identity)
+        unique_plans.append(plan)
 
     initialize_database(db_path)
     conn = connect(db_path)
+    total_delta = ImportDelta()
+    files_changed = 0
+    files_unchanged = 0
+    chunks_committed = 0
     try:
-        with conn:
-            imported = [
-                _write_prepared_subtitle_file(conn, item, now=utc_now())
-                for item in unique_items
+        for plan_chunk in _chunks(unique_plans, batch_size):
+            payload_cache: dict[str, tuple[bytes, tuple[SubtitleCue, ...]]] = {}
+            prepared_chunk = [
+                _prepare_subtitle_plan(plan, payload_cache) for plan in plan_chunk
             ]
+            now = utc_now()
+            chunk_delta = ImportDelta()
+            affected_video_ids: set[str] = set()
+            with conn:
+                for prepared in prepared_chunk:
+                    result = _write_prepared_subtitle_file(conn, prepared, now=now)
+                    changed = _result_changed(result)
+                    files_changed += int(changed)
+                    files_unchanged += int(not changed)
+                    if changed:
+                        affected_video_ids.add(prepared.plan.identity.video_id)
+                    chunk_delta.add_result(result)
+                _refresh_current_media_payloads(conn, affected_video_ids)
+                _update_catalog_stats(conn, chunk_delta, now=now)
+            total_delta.merge(chunk_delta)
+            chunks_committed += 1
     finally:
         conn.close()
     return {
         "preflight": preflight,
-        "imported": imported,
+        "imported": {
+            "filesProcessed": len(unique_plans),
+            "filesChanged": files_changed,
+            "filesUnchanged": files_unchanged,
+            "chunksCommitted": chunks_committed,
+            "rowsInserted": total_delta.row_counts(),
+            "logicalCuesAdded": total_delta.cue_count,
+            "searchSegmentsAdded": total_delta.segment_count,
+            "sourceBytesAdded": total_delta.source_byte_count,
+            "storedBytesAdded": total_delta.stored_byte_count,
+        },
+        "skippedDuplicateObservationCount": len(plans) - len(unique_plans),
         "skippedDuplicateObservations": skipped_duplicates,
+        "skippedDuplicateObservationsTruncated": (
+            len(plans) - len(unique_plans) > len(skipped_duplicates)
+        ),
     }

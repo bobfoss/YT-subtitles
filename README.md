@@ -1,10 +1,12 @@
 # YT Subtitles
 
 YT Subtitles is a standalone subtitle catalog and the first optional plugin for
-YT Library. It owns a separate SQLite database containing source subtitle text,
-timed cues, content-addressed revisions, and an FTS5 search index. YT Library
-only reads the plugin through a versioned plugin API and joins results by
-YouTube video ID.
+YT Library. It owns a separate SQLite database containing compressed canonical
+subtitle payloads, content-addressed revisions, timed search segments, and an
+FTS5 index. Exact cues are parsed from the canonical payload only when needed,
+so the database does not carry hundreds of cue rows per video. YT Library only
+reads the plugin through a versioned plugin API and joins results by YouTube
+video ID.
 
 The base YT Library application does not depend on this package. Installing the
 package makes the plugin discoverable; explicitly enabling it in YT Library
@@ -17,19 +19,33 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e .
 .\.venv\Scripts\python.exe -m yt_subtitles.cli init
 .\.venv\Scripts\python.exe -m yt_subtitles.cli import-files .\samples --dry-run
-.\.venv\Scripts\python.exe -m yt_subtitles.cli import-files .\samples
+.\.venv\Scripts\python.exe -m yt_subtitles.cli import-files .\samples --batch-size 250
+.\.venv\Scripts\python.exe -m yt_subtitles.cli verify --full-payloads
 .\.venv\Scripts\python.exe -m yt_subtitles.cli search "resistance history"
 ```
 
 `import-files --dry-run` parses every supported file and reports ignored file
 types, errors, duplicate observations, content deduplication, and expected
 database changes without creating configuration or database files. A real
-directory import performs the same preflight before opening a transaction. If
-any supported file is invalid, nothing is imported. Repeated observations in
-the input and content already present in the database are safely skipped.
+directory import performs the same preflight, retains only compact file plans,
+and commits bounded batches. If any supported file is invalid, nothing is
+imported. An unexpected interruption can leave completed batches in place;
+re-running safely resumes because unchanged observations write no rows.
+Repeated observations in the input and content already present in the database
+are skipped.
+
+`verify` checks SQLite integrity, foreign keys, constant-time catalog counters,
+the current video-to-payload search projection, and FTS row counts. Add
+`--full-payloads` to decompress and checksum every canonical source payload.
+
+The project is still local alpha. Schema changes replace `schema.sql` directly
+and require rebuilding the ignored database from source captures; migrations
+begin only when the project is ready to be published.
 
 `yt_subtitles.config.json`, `yt_subtitles.sqlite3`, and the entire `samples/`
 directory are local-only. Copy `yt_subtitles.config.example.json` when a custom
 database location is needed.
 
-See [docs/design.md](docs/design.md) for the data and plugin boundaries.
+See [docs/design.md](docs/design.md) for the data and plugin boundaries and
+[docs/scaling.md](docs/scaling.md) for the measured scale envelope and the
+end-to-end acquisition, search, integration, and operations design.

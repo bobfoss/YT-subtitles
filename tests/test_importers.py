@@ -14,7 +14,9 @@ from yt_subtitles.importers import (
     parse_time_expression,
     preflight_subtitle_files,
 )
-from yt_subtitles.queries import list_video_tracks, search_subtitles
+from yt_subtitles.database import database_status, validate_database
+from yt_subtitles.payloads import decompress_payload
+from yt_subtitles.queries import list_video_tracks, load_payload_cues, search_subtitles
 
 
 TTML = b"""<?xml version="1.0" encoding="utf-8"?>
@@ -50,17 +52,54 @@ class ImporterTests(unittest.TestCase):
             self.assertFalse(second_result["payloadInserted"])
             self.assertFalse(repeated_result["payloadInserted"])
             with closing(sqlite3.connect(database)) as conn:
+                conn.row_factory = sqlite3.Row
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM subtitle_payloads").fetchone()[0], 1)
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM subtitle_tracks").fetchone()[0], 2)
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM subtitle_revisions").fetchone()[0], 2)
-                self.assertEqual(conn.execute("SELECT COUNT(*) FROM subtitle_cues").fetchone()[0], 2)
+                self.assertEqual(
+                    conn.execute("SELECT COUNT(*) FROM current_media_payloads").fetchone()[0], 1
+                )
+                payload = conn.execute(
+                    """
+                    SELECT content_sha256, compression, payload_blob, byte_length,
+                           cue_count, segment_count
+                    FROM subtitle_payloads
+                    """
+                ).fetchone()
+                self.assertEqual(payload["cue_count"], 2)
+                self.assertEqual(payload["segment_count"], 1)
+                self.assertLess(len(payload["payload_blob"]), payload["byte_length"])
+                self.assertEqual(
+                    decompress_payload(
+                        payload["payload_blob"],
+                        compression=payload["compression"],
+                        byte_length=payload["byte_length"],
+                        content_sha256=payload["content_sha256"],
+                    ),
+                    TTML,
+                )
 
             tracks = list_video_tracks(database, "LdkPZ8nZBEY")
             self.assertEqual(len(tracks["tracks"]), 2)
             self.assertEqual({track["source_track_key"] for track in tracks["tracks"]}, {"en", "en-orig"})
+            cues = load_payload_cues(database, first_result["contentSha256"])
+            self.assertEqual(cues["cueCount"], 2)
+            self.assertEqual(cues["cues"][1]["text"], "A searchable second cue.")
             results = search_subtitles(database, "searchable cue")
             self.assertEqual(results["total"], 1)
+            self.assertTrue(results["totalIsExact"])
             self.assertEqual({hit["video_id"] for hit in results["hits"]}, {"LdkPZ8nZBEY"})
+            status = database_status(database)
+            self.assertEqual(status["mediaCount"], 1)
+            self.assertEqual(status["trackCount"], 2)
+            self.assertEqual(status["payloadCount"], 1)
+            self.assertEqual(status["revisionCount"], 2)
+            self.assertEqual(status["cueCount"], 2)
+            self.assertEqual(status["segmentCount"], 1)
+            self.assertLess(status["storedPayloadBytes"], status["sourcePayloadBytes"])
+            verification = validate_database(database, verify_payloads=True)
+            self.assertTrue(verification["ok"])
+            self.assertEqual(verification["payloadsVerified"], 1)
 
     def test_preflight_reports_deduplication_without_writing(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -90,15 +129,20 @@ class ImporterTests(unittest.TestCase):
             self.assertEqual(report["uniqueRevisionCount"], 2)
             self.assertEqual(report["cueCount"], 2)
             self.assertEqual(report["segmentCount"], 1)
+            self.assertLess(report["compressionRatio"], 1.0)
             self.assertEqual(report["duplicateObservationCount"], 1)
             self.assertEqual(
                 report["plannedChanges"],
                 {"mediaItems": 1, "tracks": 2, "payloads": 1, "revisions": 2},
             )
 
-            result = import_subtitle_files(database, root)
+            result = import_subtitle_files(database, root, batch_size=1)
 
-            self.assertEqual(len(result["imported"]), 2)
+            self.assertEqual(result["imported"]["filesProcessed"], 2)
+            self.assertEqual(result["imported"]["filesChanged"], 2)
+            self.assertEqual(result["imported"]["chunksCommitted"], 2)
+            self.assertEqual(result["imported"]["rowsInserted"]["payloads"], 1)
+            self.assertEqual(result["skippedDuplicateObservationCount"], 1)
             self.assertEqual(len(result["skippedDuplicateObservations"]), 1)
             with closing(sqlite3.connect(database)) as conn:
                 self.assertEqual(conn.execute("SELECT COUNT(*) FROM media_items").fetchone()[0], 1)
@@ -120,6 +164,32 @@ class ImporterTests(unittest.TestCase):
 
             self.assertEqual(raised.exception.report["errorCount"], 1)
             self.assertFalse(database.exists())
+
+    def test_search_maps_shared_payloads_without_unbounded_total_count(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            database = root / "subtitles.sqlite3"
+            first = root / "First [LdkPZ8nZBEY].en.ttml"
+            second = root / "Second [abcdefghijk].en.ttml"
+            first.write_bytes(TTML)
+            second.write_bytes(TTML)
+            import_subtitle_file(database, first)
+            import_subtitle_file(database, second)
+
+            with patch("yt_subtitles.queries.MAX_EXACT_SEARCH_TOTAL", 1):
+                results = search_subtitles(database, "resistance")
+
+            self.assertEqual(results["total"], 1)
+            self.assertFalse(results["totalIsExact"])
+            self.assertEqual(len(results["hits"]), 2)
+            self.assertEqual(
+                {hit["video_id"] for hit in results["hits"]},
+                {"LdkPZ8nZBEY", "abcdefghijk"},
+            )
+            status = database_status(database)
+            self.assertEqual(status["mediaCount"], 2)
+            self.assertEqual(status["payloadCount"], 1)
+            self.assertEqual(status["cueCount"], 2)
 
     def test_reimport_does_not_change_stored_timestamps(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

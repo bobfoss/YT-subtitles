@@ -22,23 +22,40 @@ those video IDs from its canonical video database.
 - `media_items` contains portable media identity and an optional title snapshot.
 - `subtitle_tracks` distinguishes source tracks by service, media ID, language,
   source key, and track kind. A video can have any number of tracks.
-- `subtitle_payloads` stores each exact source payload once by SHA-256.
+- `subtitle_payloads` stores each exact source payload once by SHA-256 as a
+  verified zlib-compressed BLOB, along with logical cue and segment counts.
 - `subtitle_revisions` records when a track was observed with a payload.
-- `subtitle_cues` preserves parsed timing and text.
+- `current_media_payloads` materializes one preferred current track for each
+  video and payload so search never scans or window-ranks the track catalog.
 - `subtitle_search_segments` is a rebuildable timed search projection.
 - `subtitle_search_fts` is the FTS5 index over the search projection.
+- `catalog_stats` maintains exact status counters without scanning growing
+  tables on every plugin or Admin status request.
 
-Source payloads are canonical. Cues, segments, and FTS data are derived and can
-be rebuilt. Source filenames are provenance only; absolute paths are never
-required for portability.
+Source payloads are canonical. Exact cues are parsed on demand and may later be
+held in a bounded in-memory cache; they are not persisted as relational rows.
+Segments, current-payload mappings, catalog statistics, and FTS data are
+derived and can be rebuilt. Source filenames are provenance only; absolute
+paths are never required for portability.
 
-Directory imports are preflighted in full before database writes begin. Exact
-repeated observations within an input are reported and imported once. Track
-labels remain distinct even when they refer to the same content-addressed
-payload, so source identity is preserved without duplicating subtitle text or
-search hits. Re-importing unchanged content does not create revisions or change
-stored timestamps. Non-TTML derivatives such as readable text are reported as
-ignored inputs rather than stored as additional tracks.
+Directory imports are preflighted in full before database writes begin. The
+preflight retains compact metadata plans rather than source text or parsed
+cues. Exact repeated observations within an input are reported and imported
+once. Real imports prepare and commit bounded batches, so payload memory and
+WAL growth remain bounded and an interrupted run can resume idempotently.
+Track labels remain distinct even when they refer to the same
+content-addressed payload, preserving source identity without duplicating
+subtitle text or search hits. Non-TTML derivatives such as readable text are
+reported as ignored inputs rather than stored as additional tracks.
+
+Search uses the materialized current-payload projection and caps exact total
+counting at 10,000 hits. Responses state whether `total` is exact. Result pages
+remain bounded to 500 hits, preventing an API request from materializing an
+unbounded response.
+
+While the project is unpublished alpha, schema versions are compatibility
+markers rather than migration steps. An older local database is rejected with
+a rebuild instruction instead of being modified in place.
 
 The sidecar deliberately does not enforce YouTube's current 11-character ID
 shape in the database. Importers can recognize known filename conventions, but
@@ -62,4 +79,5 @@ YT Subtitles initially exposes:
 - `GET /api/plugins/subtitles/search?q=...`
 
 Frontend extension points and subtitle acquisition are intentionally deferred
-until the read-only data and API boundary has been exercised.
+until the read-only data and API boundary has been exercised. Their scale
+contracts are defined in `scaling.md` before implementation.
