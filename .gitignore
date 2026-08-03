@@ -9,6 +9,7 @@ dist/
 
 # Private subtitle captures and local runtime state
 samples/
+transcripts/
 *.sqlite3
 *.sqlite3-*
 yt_subtitles.config.json
