@@ -13,6 +13,9 @@ from .payloads import decompress_payload
 
 SEARCH_TOKEN = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*", re.UNICODE)
 MAX_EXACT_SEARCH_TOTAL = 10_000
+MAX_SEARCH_PAGE_SIZE = 500
+MAX_VIDEO_BATCH_SIZE = 500
+MAX_CUE_PAGE_SIZE = 1_000
 
 
 def _fts_query(value: str) -> str:
@@ -45,7 +48,15 @@ def list_video_tracks(db_path: Path | str, video_id: str) -> dict[str, Any]:
                    p.byte_length,
                    length(p.payload_blob) AS stored_byte_length,
                    p.cue_count,
-                   p.segment_count
+                   p.segment_count,
+                   EXISTS (
+                     SELECT 1
+                     FROM current_media_payloads current
+                     WHERE current.service = t.service
+                       AND current.media_id = t.media_id
+                       AND current.content_sha256 = p.content_sha256
+                       AND current.preferred_track_id = t.track_id
+                   ) AS is_preferred
             FROM subtitle_tracks t
             JOIN subtitle_revisions r ON r.revision_id = t.current_revision_id
             JOIN subtitle_payloads p ON p.content_sha256 = r.content_sha256
@@ -57,6 +68,56 @@ def list_video_tracks(db_path: Path | str, video_id: str) -> dict[str, Any]:
         return {"videoId": video_id, "tracks": [dict(row) for row in rows]}
     finally:
         conn.close()
+
+
+def list_video_availability(
+    db_path: Path | str,
+    video_ids: list[str],
+) -> dict[str, Any]:
+    ordered_ids = list(dict.fromkeys(value.strip() for value in video_ids if value.strip()))
+    if len(ordered_ids) > MAX_VIDEO_BATCH_SIZE:
+        raise ValueError(f"At most {MAX_VIDEO_BATCH_SIZE} video IDs may be requested")
+    availability = {
+        video_id: {
+            "videoId": video_id,
+            "hasSubtitles": False,
+            "trackCount": 0,
+            "payloadCount": 0,
+        }
+        for video_id in ordered_ids
+    }
+    if not ordered_ids:
+        return {"videos": availability}
+    placeholders = ",".join("?" for _ in ordered_ids)
+    conn = connect(db_path, read_only=True)
+    try:
+        for row in conn.execute(
+            f"""
+            SELECT media_id, COUNT(*) AS payload_count
+            FROM current_media_payloads
+            WHERE service = 'youtube' AND media_id IN ({placeholders})
+            GROUP BY media_id
+            """,
+            ordered_ids,
+        ):
+            item = availability[str(row["media_id"])]
+            item["hasSubtitles"] = True
+            item["payloadCount"] = int(row["payload_count"])
+        for row in conn.execute(
+            f"""
+            SELECT media_id, COUNT(*) AS track_count
+            FROM subtitle_tracks
+            WHERE service = 'youtube'
+              AND current_revision_id IS NOT NULL
+              AND media_id IN ({placeholders})
+            GROUP BY media_id
+            """,
+            ordered_ids,
+        ):
+            availability[str(row["media_id"])]["trackCount"] = int(row["track_count"])
+    finally:
+        conn.close()
+    return {"videos": availability}
 
 
 def load_payload_cues(db_path: Path | str, content_sha256: str) -> dict[str, Any]:
@@ -97,6 +158,60 @@ def load_payload_cues(db_path: Path | str, content_sha256: str) -> dict[str, Any
     }
 
 
+def load_track_cues(
+    db_path: Path | str,
+    video_id: str,
+    track_id: int,
+    *,
+    limit: int = 500,
+    offset: int = 0,
+) -> dict[str, Any]:
+    limit = max(1, min(int(limit), MAX_CUE_PAGE_SIZE))
+    offset = max(0, int(offset))
+    conn = connect(db_path, read_only=True)
+    try:
+        row = conn.execute(
+            """
+            SELECT t.track_id,
+                   t.source_track_key,
+                   t.language_tag,
+                   t.language_name,
+                   t.track_kind,
+                   t.is_original,
+                   r.captured_at,
+                   r.content_sha256
+            FROM subtitle_tracks t
+            JOIN subtitle_revisions r ON r.revision_id = t.current_revision_id
+            WHERE t.service = 'youtube' AND t.media_id = ? AND t.track_id = ?
+            """,
+            (video_id, track_id),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        raise KeyError(f"Subtitle track not found for video {video_id}: {track_id}")
+    payload = load_payload_cues(db_path, str(row["content_sha256"]))
+    cues = payload["cues"]
+    total = len(cues)
+    if total and offset >= total:
+        offset = ((total - 1) // limit) * limit
+    return {
+        "videoId": video_id,
+        "trackId": int(row["track_id"]),
+        "sourceTrackKey": str(row["source_track_key"]),
+        "languageTag": str(row["language_tag"]),
+        "languageName": str(row["language_name"]),
+        "trackKind": str(row["track_kind"]),
+        "isOriginal": bool(row["is_original"]),
+        "capturedAt": str(row["captured_at"]),
+        "contentSha256": str(row["content_sha256"]),
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "cues": cues[offset : offset + limit],
+    }
+
+
 def search_subtitles(
     db_path: Path | str,
     query: str,
@@ -106,7 +221,7 @@ def search_subtitles(
 ) -> dict[str, Any]:
     query = query.strip()
     match_query = _fts_query(query)
-    limit = max(1, min(int(limit), 500))
+    limit = max(1, min(int(limit), MAX_SEARCH_PAGE_SIZE))
     offset = max(0, int(offset))
     conn = connect(db_path, read_only=True)
     try:
@@ -132,6 +247,7 @@ def search_subtitles(
         rows = conn.execute(
             """
             SELECT m.media_id AS video_id,
+                   mi.title_snapshot AS media_title,
                    t.track_id,
                    t.source_track_key,
                    t.language_tag,
@@ -146,6 +262,8 @@ def search_subtitles(
               ON s.segment_id = subtitle_search_fts.rowid
             JOIN current_media_payloads m
               ON m.content_sha256 = s.content_sha256
+            JOIN media_items mi
+              ON mi.service = m.service AND mi.media_id = m.media_id
             JOIN subtitle_tracks t ON t.track_id = m.preferred_track_id
             WHERE subtitle_search_fts MATCH ?
             ORDER BY rank, m.media_id, s.start_ms, t.track_id

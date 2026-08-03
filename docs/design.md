@@ -75,9 +75,18 @@ The first host contract supports:
 YT Subtitles initially exposes:
 
 - `GET /api/plugins/subtitles/status`
+- `GET /api/plugins/subtitles/videos?id={video_id}` for bounded batch availability
 - `GET /api/plugins/subtitles/videos/{video_id}/tracks`
+- `GET /api/plugins/subtitles/videos/{video_id}/tracks/{track_id}/cues`
 - `GET /api/plugins/subtitles/search?q=...`
 
-Frontend extension points and subtitle acquisition are intentionally deferred
-until the read-only data and API boundary has been exercised. Their scale
-contracts are defined in `scaling.md` before implementation.
+The first frontend extension is capability-gated and keeps subtitle search
+outside YT Library's core query layer and templates. YT Subtitles owns the
+browser JavaScript and CSS served through the host's generic namespaced asset
+route. Those assets register an opt-in top-level Subtitles search category,
+subtitle result cards, batch availability badges, and a lazy-loaded transcript
+panel on video detail pages. Disabling or removing the plugin prevents its
+assets from loading and leaves normal YT Library queries and presentation
+unchanged.
+Subtitle acquisition remains deferred; its scale contract is defined in
+`scaling.md` before implementation.

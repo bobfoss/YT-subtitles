@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "yt-subtitles"
-version = "0.2.0"
+version = "0.4.0"
 description = "Standalone subtitle catalog and optional YT Library plugin"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -20,7 +20,7 @@ subtitles = "yt_subtitles.plugin:create_plugin"
 packages = ["yt_subtitles"]
 
 [tool.setuptools.package-data]
-yt_subtitles = ["schema.sql"]
+yt_subtitles = ["browser.css", "browser.js", "schema.sql"]
 
 [tool.ruff]
 target-version = "py312"

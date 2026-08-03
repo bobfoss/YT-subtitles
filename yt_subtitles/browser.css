@@ -1,0 +1,22 @@
+.subtitle-hit-snippet { margin-top: 10px; color: var(--ink); font-size: 14px; line-height: 1.5; }
+.subtitle-hit-snippet mark { background: var(--accent-soft); color: inherit; border-radius: 2px; padding: 0 2px; }
+.subtitle-panel { grid-column: 1 / -1; max-width: 1180px; display: block; }
+.subtitle-panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.subtitle-panel-heading h3 { margin: 0; font-size: 20px; }
+.subtitle-panel-controls { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
+.subtitle-panel-controls label { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 13px; }
+.subtitle-panel-controls select,
+.subtitle-panel-controls button { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 6px 9px; font: inherit; }
+.subtitle-panel-controls button { cursor: pointer; }
+.subtitle-panel-controls button:hover:not(:disabled) { background: var(--accent-soft); }
+.subtitle-panel-controls button:disabled { opacity: .5; cursor: default; }
+.subtitle-cue-status { min-height: 18px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+.subtitle-cues { display: grid; margin-top: 4px; }
+.subtitle-cue { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.45; }
+.subtitle-cue-time { color: var(--muted); font-variant-numeric: tabular-nums; text-decoration: none; }
+.subtitle-cue-time:hover { color: var(--ink); text-decoration: underline; }
+
+@media (max-width: 760px) {
+  .subtitle-panel-heading { display: grid; }
+  .subtitle-panel-controls { justify-content: flex-start; }
+}

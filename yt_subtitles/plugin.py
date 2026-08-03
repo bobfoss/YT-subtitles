@@ -9,7 +9,12 @@ from typing import Any
 from . import __version__
 from .config import config_path, load_config
 from .database import INTEGRATION_CONTRACT_VERSION, SCHEMA_VERSION, database_status
-from .queries import list_video_tracks, search_subtitles
+from .queries import (
+    list_video_availability,
+    list_video_tracks,
+    load_track_cues,
+    search_subtitles,
+)
 
 
 class YTSubtitlesPlugin:
@@ -17,7 +22,18 @@ class YTSubtitlesPlugin:
     plugin_name = "YT Subtitles"
     plugin_version = __version__
     plugin_api_version = 1
-    capabilities = frozenset({"subtitle_search", "video_subtitle_tracks"})
+    capabilities = frozenset(
+        {
+            "subtitle_search",
+            "video_subtitle_availability",
+            "video_subtitle_tracks",
+            "video_subtitle_cues",
+        }
+    )
+    browser_assets = (
+        {"path": "browser.css", "type": "style"},
+        {"path": "browser.js", "type": "script"},
+    )
 
     def __init__(self) -> None:
         self._database_path: Path | None = None
@@ -63,6 +79,37 @@ class YTSubtitlesPlugin:
                 "error": "YT Subtitles is not ready",
                 "plugin": status,
             }
+        if path == "videos":
+            try:
+                return 200, list_video_availability(
+                    self._database_path,
+                    query.get("id") or [],
+                )
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
+        path_parts = path.split("/")
+        if (
+            len(path_parts) == 5
+            and path_parts[0] == "videos"
+            and path_parts[2] == "tracks"
+            and path_parts[4] == "cues"
+        ):
+            video_id = urllib.parse.unquote(path_parts[1])
+            try:
+                track_id = int(path_parts[3])
+                limit = int((query.get("limit") or ["500"])[0] or 500)
+                offset = int((query.get("offset") or ["0"])[0] or 0)
+                return 200, load_track_cues(
+                    self._database_path,
+                    video_id,
+                    track_id,
+                    limit=limit,
+                    offset=offset,
+                )
+            except KeyError as exc:
+                return 404, {"error": str(exc.args[0])}
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
         if path.startswith("videos/") and path.endswith("/tracks"):
             video_id = urllib.parse.unquote(path[len("videos/") : -len("/tracks")])
             return 200, list_video_tracks(self._database_path, video_id)
@@ -80,6 +127,15 @@ class YTSubtitlesPlugin:
             except ValueError as exc:
                 return 400, {"error": str(exc)}
         return None
+
+    def handle_browser_asset(self, path: str) -> tuple[str, bytes]:
+        content_types = {
+            "browser.css": "text/css; charset=utf-8",
+            "browser.js": "text/javascript; charset=utf-8",
+        }
+        if path not in content_types:
+            raise KeyError(path)
+        return content_types[path], Path(__file__).with_name(path).read_bytes()
 
     def shutdown(self) -> None:
         self._database_path = None

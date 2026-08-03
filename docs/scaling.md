@@ -80,10 +80,12 @@ Offset pagination is sufficient for the first UI. If normal use requires deep
 pagination beyond the exact-count cap, the API should move to an opaque cursor
 over a stable search ordering rather than raising the offset ceiling.
 
-YT Library must hydrate returned video IDs in one batched query per result page.
-It must not make one core-database query or one plugin request per hit. Video
-detail requests may ask for tracks individually because they are user-driven
-and bounded.
+The first UI uses the portable title snapshot returned by YT Subtitles and does
+not pass plugin rows through YT Library's core query layer. If canonical YT
+Library metadata is added to plugin result cards later, returned video IDs must
+be hydrated through a generic batch host API rather than one core-database
+query or one plugin request per hit. Video detail requests may ask for tracks
+individually because they are user-driven and bounded.
 
 ## Acquisition design
 

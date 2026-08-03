@@ -38,12 +38,55 @@ class PluginTests(unittest.TestCase):
             plugin.start(FakeContext(root, config))
 
             self.assertEqual(plugin.status()["state"], "ready")
+            self.assertEqual(
+                plugin.browser_assets,
+                (
+                    {"path": "browser.css", "type": "style"},
+                    {"path": "browser.js", "type": "script"},
+                ),
+            )
+            self.assertEqual(
+                plugin.status()["capabilities"],
+                [
+                    "subtitle_search",
+                    "video_subtitle_availability",
+                    "video_subtitle_cues",
+                    "video_subtitle_tracks",
+                ],
+            )
+            status, availability = plugin.handle_api(
+                "GET",
+                "videos",
+                {"id": ["LdkPZ8nZBEY", "missing"]},
+            )
+            self.assertEqual(status, 200)
+            self.assertTrue(availability["videos"]["LdkPZ8nZBEY"]["hasSubtitles"])
+            self.assertEqual(availability["videos"]["LdkPZ8nZBEY"]["trackCount"], 1)
+            self.assertFalse(availability["videos"]["missing"]["hasSubtitles"])
             status, tracks = plugin.handle_api("GET", "videos/LdkPZ8nZBEY/tracks", {})
             self.assertEqual(status, 200)
             self.assertEqual(len(tracks["tracks"]), 1)
+            self.assertEqual(tracks["tracks"][0]["is_preferred"], 1)
+            track_id = tracks["tracks"][0]["track_id"]
+            status, cues = plugin.handle_api(
+                "GET",
+                f"videos/LdkPZ8nZBEY/tracks/{track_id}/cues",
+                {"limit": ["1"], "offset": ["0"]},
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(cues["total"], 2)
+            self.assertEqual(cues["limit"], 1)
+            self.assertEqual(cues["cues"][0]["text"], "Resistance history begins.")
             status, results = plugin.handle_api("GET", "search", {"q": ["resistance"]})
             self.assertEqual(status, 200)
             self.assertEqual(results["total"], 1)
+            self.assertEqual(results["hits"][0]["media_title"], "Example")
+            content_type, browser_script = plugin.handle_browser_asset("browser.js")
+            self.assertEqual(content_type, "text/javascript; charset=utf-8")
+            self.assertIn(b"YTLibraryBrowserPlugins", browser_script)
+            content_type, browser_styles = plugin.handle_browser_asset("browser.css")
+            self.assertEqual(content_type, "text/css; charset=utf-8")
+            self.assertIn(b".subtitle-panel", browser_styles)
 
 
 if __name__ == "__main__":
