@@ -51,10 +51,11 @@ not create or use a YTS-local `.venv`.
 `fetch` accepts only direct YouTube video IDs and direct video URLs; it never
 uses search fallback and it disables playlist expansion. It downloads no video
 or audio. By default it asks yt-dlp for both creator-provided and automatic
-English subtitle tracks (`en.*`) in TTML, saves them under the ignored
+English subtitle tracks (`en.*`) in TTML, stages them under the ignored
 `transcripts/` directory sharded by the first two video-ID characters, and
 immediately sends each file through the same idempotent importer used by
-`import-files`.
+`import-files`. A normal fetch removes its newly created staging files after
+every returned track imports successfully; `--no-import` retains them.
 
 ```powershell
 & $python -m yt_subtitles.cli fetch LdkPZ8nZBEY
@@ -72,6 +73,16 @@ copied to a temporary working file because yt-dlp treats its cookie file as
 read/write state. Batch calls are bounded to 500 unique video IDs and return a
 per-video status: `found`, `no_track`, `unavailable`,
 `authentication_failure`, `transient_failure`, or `permanent_failure`.
+The package installs yt-dlp's `curl-cffi` extra so caption requests can use an
+available browser-impersonation transport when YouTube asks for one.
+
+Manual and automatic English candidates are both requested because `en` and
+`en-orig` can represent meaningfully different tracks. Fetched TTML files are
+staging artifacts: after every track imports successfully, YTS removes all
+files created by that fetch. The database retains track identities but stores
+byte-identical text once in its content-addressed payload table. Pre-existing
+capture files, failed imports, and explicit download-only runs are never
+deleted.
 
 When YT Subtitles is enabled under YT Library plugin API version 2, Advanced
 Admin includes a **Fetch subtitles** process. It plans one persistent common-
@@ -124,13 +135,14 @@ the current video-to-payload search projection, and FTS row counts. Add
 `--full-payloads` to decompress and checksum every canonical source payload.
 
 The project is still local alpha. Schema changes replace `schema.sql` directly
-and require rebuilding the ignored database from source captures; migrations
-begin only when the project is ready to be published.
+and require rebuilding the ignored database; migrations begin only when the
+project is ready to be published.
 
 `yt_subtitles.config.json`, `yt_subtitles.sqlite3`, and the entire `samples/`
-and `transcripts/` directories are local-only. Copy
-`yt_subtitles.config.example.json` when custom database, capture, cookie, or
-proxy settings are needed.
+and `transcripts/` directories are local-only. The latter two contain manual
+samples or transient/download-only captures, not required database payloads.
+Copy `yt_subtitles.config.example.json` when custom database, capture, cookie,
+or proxy settings are needed.
 
 See [docs/design.md](docs/design.md) for the data and plugin boundaries and
 [docs/scaling.md](docs/scaling.md) for the measured scale envelope and the

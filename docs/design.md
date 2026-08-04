@@ -49,6 +49,11 @@ Track labels remain distinct even when they refer to the same
 content-addressed payload, preserving source identity without duplicating
 subtitle text or search hits. Non-TTML derivatives such as readable text are
 reported as ignored inputs rather than stored as additional tracks.
+Files created by automatic acquisition are staging artifacts rather than a
+second canonical archive. After every fetched track imports successfully, YTS
+removes those new files; the portable database retains the exact compressed
+payloads and source-track identities. Pre-existing captures, failed imports,
+and download-only runs remain untouched.
 
 Search uses the materialized current-payload projection and caps exact total
 counting at 10,000 hits. Responses state whether `total` is exact. Result pages
@@ -101,8 +106,10 @@ only matching video IDs and read-only projections into YT Library's generic
 query model. Disabling or removing the plugin prevents its assets from loading
 and leaves normal YT Library queries and presentation unchanged.
 The acquisition primitive uses yt-dlp for bounded, synchronous, direct-video
-TTML retrieval and sends successful files through the existing idempotent
-importer. The `fetch` plugin worker plans that primitive as one task per video
-in YT Library's persistent queue. YT Library owns queue state, lifecycle rows,
-recent outcomes, and logs; YT Subtitles continues to own only captures and
-catalog data, so no acquisition tables are added to the subtitle schema.
+TTML retrieval and sends successful staging files through the existing
+idempotent importer. Once all returned tracks are stored, it removes the new
+staging files. The `fetch` plugin worker plans that primitive as one task per
+video in YT Library's persistent queue. YT Library owns queue state, lifecycle
+rows, recent outcomes, and logs; YT Subtitles owns the catalog and any explicit
+download-only captures, so no acquisition tables are added to the subtitle
+schema.

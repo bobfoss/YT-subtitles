@@ -254,10 +254,13 @@ class YTSubtitlesPlugin:
         for message in target.get("messages") or []:
             runtime.log("debug", str(message))
         if outcome == "found":
-            message = (
-                f"Fetched {int(target.get('subtitleFileCount') or 0)} subtitle "
-                f"track(s) for {video_id}"
-            )
+            track_count = int(target.get("subtitleFileCount") or 0)
+            removed_file_count = int(target.get("removedImportedFileCount") or 0)
+            message = f"Fetched {track_count} subtitle track(s) for {video_id}"
+            if removed_file_count:
+                message += (
+                    f"; removed {removed_file_count} imported staging file(s)"
+                )
             level = "info"
         elif outcome == "no_track":
             message = f"No matching subtitle track is available for {video_id}"

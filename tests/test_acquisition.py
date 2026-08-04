@@ -70,6 +70,28 @@ class FailingYoutubeDL(FakeYoutubeDL):
         raise RuntimeError("LOGIN_REQUIRED")
 
 
+class DuplicateSubtitleYoutubeDL(FakeYoutubeDL):
+    def extract_info(self, url: str, *, download: bool):
+        self.calls.append((url, download))
+        video_id = (
+            urllib.parse.parse_qs(urllib.parse.urlparse(url).query).get("v") or [""]
+        )[0]
+        output_directory = Path(self.options["outtmpl"]).parents[1] / video_id[:2]
+        output_directory.mkdir(parents=True, exist_ok=True)
+        english = output_directory / f"Fetched Example [{video_id}].en.ttml"
+        original = output_directory / f"Fetched Example [{video_id}].en-orig.ttml"
+        english.write_bytes(TTML)
+        original.write_bytes(TTML)
+        return {
+            "id": video_id,
+            "title": "Fetched Example",
+            "requested_subtitles": {
+                "en": {"ext": "ttml", "filepath": str(english)},
+                "en-orig": {"ext": "ttml", "filepath": str(original)},
+            },
+        }
+
+
 class AcquisitionTests(unittest.TestCase):
     def setUp(self) -> None:
         FakeYoutubeDL.instances.clear()
@@ -125,11 +147,16 @@ class AcquisitionTests(unittest.TestCase):
             self.assertEqual(result["requestedCount"], 2)
             self.assertEqual(result["subtitleFileCount"], 1)
             self.assertEqual(result["newFileCount"], 1)
+            self.assertEqual(result["retainedFileCount"], 0)
+            self.assertEqual(result["removedImportedFileCount"], 1)
             self.assertEqual(result["importedFileCount"], 1)
             self.assertEqual(result["importedChangedCount"], 1)
             self.assertEqual(result["statusCounts"]["found"], 1)
             self.assertEqual(result["statusCounts"]["no_track"], 1)
             self.assertEqual(result["errorCount"], 0)
+            self.assertFalse(
+                (output / "Ld" / "Fetched Example [LdkPZ8nZBEY].en.ttml").exists()
+            )
             with closing(sqlite3.connect(database)) as connection:
                 self.assertEqual(
                     connection.execute("SELECT COUNT(*) FROM media_items").fetchone()[0],
@@ -153,6 +180,116 @@ class AcquisitionTests(unittest.TestCase):
         self.assertEqual(result["statusCounts"]["authentication_failure"], 1)
         self.assertEqual(result["errorCount"], 1)
         self.assertEqual(result["targets"][0]["status"], "authentication_failure")
+
+    def test_retrieve_removes_new_staging_files_after_database_import(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            database = root / "subtitles.sqlite3"
+            output = root / "captures"
+            with patch(
+                "yt_subtitles.acquisition._load_youtube_dl_class",
+                return_value=DuplicateSubtitleYoutubeDL,
+            ):
+                result = retrieve_subtitles(
+                    database,
+                    ["LdkPZ8nZBEY"],
+                    output_directory=output,
+                )
+
+            target = result["targets"][0]
+            self.assertEqual(target["subtitleFileCount"], 2)
+            self.assertEqual(target["retainedFileCount"], 0)
+            self.assertEqual(target["removedImportedFileCount"], 2)
+            self.assertEqual(target["subtitleLanguages"], ["en", "en-orig"])
+            self.assertEqual(result["subtitleFileCount"], 2)
+            self.assertEqual(result["retainedFileCount"], 0)
+            self.assertEqual(result["removedImportedFileCount"], 2)
+            self.assertFalse(
+                (output / "Ld" / "Fetched Example [LdkPZ8nZBEY].en.ttml").exists()
+            )
+            self.assertFalse(
+                (output / "Ld" / "Fetched Example [LdkPZ8nZBEY].en-orig.ttml").exists()
+            )
+            with closing(sqlite3.connect(database)) as connection:
+                self.assertEqual(
+                    connection.execute("SELECT COUNT(*) FROM subtitle_tracks").fetchone()[0],
+                    2,
+                )
+                self.assertEqual(
+                    connection.execute("SELECT COUNT(*) FROM subtitle_payloads").fetchone()[0],
+                    1,
+                )
+
+    def test_retrieve_download_only_keeps_capture_files(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            output = root / "captures"
+            with patch(
+                "yt_subtitles.acquisition._load_youtube_dl_class",
+                return_value=FakeYoutubeDL,
+            ):
+                result = retrieve_subtitles(
+                    root / "subtitles.sqlite3",
+                    ["LdkPZ8nZBEY"],
+                    output_directory=output,
+                    import_downloads=False,
+                )
+
+            capture = output / "Ld" / "Fetched Example [LdkPZ8nZBEY].en.ttml"
+            self.assertTrue(capture.is_file())
+            self.assertEqual(result["retainedFileCount"], 1)
+            self.assertEqual(result["removedImportedFileCount"], 0)
+            self.assertEqual(result["targets"][0]["files"], [str(capture.resolve())])
+            self.assertFalse((root / "subtitles.sqlite3").exists())
+
+    def test_retrieve_never_removes_a_preexisting_capture(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            output = root / "captures"
+            capture = output / "Ld" / "Fetched Example [LdkPZ8nZBEY].en.ttml"
+            capture.parent.mkdir(parents=True)
+            capture.write_bytes(TTML)
+            with patch(
+                "yt_subtitles.acquisition._load_youtube_dl_class",
+                return_value=FakeYoutubeDL,
+            ):
+                result = retrieve_subtitles(
+                    root / "subtitles.sqlite3",
+                    ["LdkPZ8nZBEY"],
+                    output_directory=output,
+                )
+
+            self.assertTrue(capture.is_file())
+            self.assertEqual(result["retainedFileCount"], 1)
+            self.assertEqual(result["removedImportedFileCount"], 0)
+            self.assertEqual(result["targets"][0]["files"], [str(capture.resolve())])
+
+    def test_retrieve_keeps_staging_file_when_import_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            output = root / "captures"
+            with (
+                patch(
+                    "yt_subtitles.acquisition._load_youtube_dl_class",
+                    return_value=FakeYoutubeDL,
+                ),
+                patch(
+                    "yt_subtitles.acquisition.import_subtitle_file",
+                    side_effect=RuntimeError("database write failed"),
+                ),
+            ):
+                result = retrieve_subtitles(
+                    root / "subtitles.sqlite3",
+                    ["LdkPZ8nZBEY"],
+                    output_directory=output,
+                )
+
+            capture = output / "Ld" / "Fetched Example [LdkPZ8nZBEY].en.ttml"
+            self.assertTrue(capture.is_file())
+            self.assertEqual(result["targets"][0]["status"], "permanent_failure")
+            self.assertEqual(result["retainedFileCount"], 1)
+            self.assertEqual(result["removedImportedFileCount"], 0)
+            self.assertEqual(result["targets"][0]["files"], [str(capture.resolve())])
 
     def test_retrieve_rejects_duplicate_ids_before_network_access(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

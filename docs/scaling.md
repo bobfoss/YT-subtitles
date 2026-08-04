@@ -96,9 +96,11 @@ protects configured cookie exports with disposable working copies, classifies
 per-video outcomes, and sends successful files through the same idempotent
 ingestion boundary as directory imports. It defaults to English tracks and
 supports explicit yt-dlp language patterns, manual-only, automatic-only,
-download-only, cookies, and proxy overrides. Captures are distributed across
-two-character video-ID prefix directories so retained rebuild sources do not
-accumulate in one unbounded directory.
+download-only, cookies, and proxy overrides. Normal imported captures are
+temporary staging files and are deleted once every fetched track is stored in
+the database. Explicit download-only and pre-existing captures are distributed
+across two-character video-ID prefix directories so they do not accumulate in
+one unbounded directory.
 
 YT Library plugin API version 2 supplies the bulk scheduling layer around this
 primitive:

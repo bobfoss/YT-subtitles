@@ -273,7 +273,6 @@ def retrieve_subtitles(
                         for path in subtitle_files
                         if path.suffix.casefold() == ".ttml" and path.is_file()
                     ]
-                    all_subtitle_files.extend(ttml_files)
                     if ttml_files:
                         status = "found"
                     elif subtitle_files:
@@ -281,21 +280,8 @@ def retrieve_subtitles(
                         logger.warning("yt-dlp did not provide TTML subtitle files")
                     else:
                         status = "no_track"
-                    target_result: dict[str, Any] = {
-                        "target": original_target,
-                        "videoId": expected_video_id,
-                        "url": url,
-                        "title": str(info.get("title") or ""),
-                        "status": status,
-                        "subtitleFileCount": len(ttml_files),
-                        "subtitleLanguages": subtitle_languages,
-                        "files": [
-                            str(path)
-                            for path in ttml_files[:MAX_REPORTED_FILES]
-                        ],
-                        "filesTruncated": len(ttml_files) > MAX_REPORTED_FILES,
-                        "messages": list(logger.messages),
-                    }
+                    retained_files = ttml_files
+                    removed_imported_file_count = 0
                     if status == "found" and import_downloads:
                         try:
                             for path in ttml_files:
@@ -313,11 +299,46 @@ def retrieve_subtitles(
                                     )
                                 ):
                                     imported_changed_count += 1
+                            retained_files = []
+                            for path in ttml_files:
+                                if path.resolve() in existing_files:
+                                    retained_files.append(path)
+                                    continue
+                                try:
+                                    path.unlink()
+                                    removed_imported_file_count += 1
+                                    try:
+                                        path.parent.rmdir()
+                                    except OSError:
+                                        pass
+                                except OSError as exc:
+                                    retained_files.append(path)
+                                    logger.warning(
+                                        "Could not remove imported subtitle staging file "
+                                        f"{path.name}: {exc}"
+                                    )
                         except Exception as exc:
-                            target_result["status"] = "permanent_failure"
-                            target_result["messages"].append(
-                                f"Import failed: {type(exc).__name__}: {exc}"
-                            )
+                            status = "permanent_failure"
+                            retained_files = ttml_files
+                            logger.error(f"Import failed: {type(exc).__name__}: {exc}")
+                    all_subtitle_files.extend(ttml_files)
+                    target_result: dict[str, Any] = {
+                        "target": original_target,
+                        "videoId": expected_video_id,
+                        "url": url,
+                        "title": str(info.get("title") or ""),
+                        "status": status,
+                        "subtitleFileCount": len(ttml_files),
+                        "retainedFileCount": len(retained_files),
+                        "removedImportedFileCount": removed_imported_file_count,
+                        "subtitleLanguages": subtitle_languages,
+                        "files": [
+                            str(path)
+                            for path in retained_files[:MAX_REPORTED_FILES]
+                        ],
+                        "filesTruncated": len(retained_files) > MAX_REPORTED_FILES,
+                        "messages": list(logger.messages),
+                    }
                     target_results.append(target_result)
                 except Exception as exc:
                     messages = [*logger.messages, f"{type(exc).__name__}: {exc}"]
@@ -329,6 +350,8 @@ def retrieve_subtitles(
                             "title": "",
                             "status": _acquisition_failure_status(messages),
                             "subtitleFileCount": 0,
+                            "retainedFileCount": 0,
+                            "removedImportedFileCount": 0,
                             "subtitleLanguages": [],
                             "files": [],
                             "filesTruncated": False,
@@ -352,6 +375,14 @@ def retrieve_subtitles(
         "outputDirectory": str(output_path),
         "requestedCount": len(normalized_targets),
         "subtitleFileCount": len(unique_files),
+        "retainedFileCount": sum(
+            int(result.get("retainedFileCount") or 0)
+            for result in target_results
+        ),
+        "removedImportedFileCount": sum(
+            int(result.get("removedImportedFileCount") or 0)
+            for result in target_results
+        ),
         "newFileCount": sum(path not in existing_files for path in unique_files),
         "importEnabled": import_downloads,
         "importedFileCount": imported_file_count,
