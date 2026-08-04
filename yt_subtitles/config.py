@@ -14,6 +14,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "download_directory": "transcripts",
     "youtube_cookies": "",
     "proxy": "",
+    "worker_max_in_flight": 4,
+    "acquisition_stale_days": 30,
+    "hook_library_update": False,
 }
 
 

@@ -69,6 +69,17 @@ read/write state. Batch calls are bounded to 500 unique video IDs and return a
 per-video status: `found`, `no_track`, `unavailable`,
 `authentication_failure`, `transient_failure`, or `permanent_failure`.
 
+When YT Subtitles is enabled under YT Library plugin API version 2, Advanced
+Admin includes a **Fetch subtitles** process. It plans one persistent common-
+queue task for each library video that has no stored subtitle track, runs those
+tasks through the same yt-dlp acquisition primitive, shares YT Library's global
+YouTube in-flight limit, and writes operational runs and logs to YT Library.
+The subtitle files and catalog remain wholly owned by YT Subtitles. Recent
+`no_track`, `unavailable`, and permanent-failure outcomes are not planned again
+until `acquisition_stale_days` elapses. Set `worker_max_in_flight` to bound this
+plugin's own concurrency. `hook_library_update` is false by default; enabling
+it adds the same planning step to YT Library's Update process.
+
 `import-files --dry-run` parses every supported file and reports ignored file
 types, errors, duplicate observations, content deduplication, and expected
 database changes without creating configuration or database files. A real

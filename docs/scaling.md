@@ -100,18 +100,23 @@ download-only, cookies, and proxy overrides. Captures are distributed across
 two-character video-ID prefix directories so retained rebuild sources do not
 accumulate in one unbounded directory.
 
-This primitive is intentionally not the eventual bulk scheduler. Before bulk
-acquisition or a UI starts work across the full library, it must add:
+YT Library plugin API version 2 supplies the bulk scheduling layer around this
+primitive:
 
-- a persistent per-video acquisition state distinguishing unchecked, found,
-  no-track, unavailable, authentication failure, transient failure, and
-  permanent failure;
-- resumable queueing by opaque service and media ID, with bounded network
-  concurrency, retry backoff, and continuously validated authentication;
+- host-owned per-video worker outcomes distinguishing found, no-track,
+  unavailable, authentication failure, transient failure, and permanent
+  failure;
+- resumable queueing by opaque service and media ID with bounded network
+  concurrency;
 - no repeated fetching of terminal or recently checked states unless policy
   says they are stale;
 - chunked single-writer database commits while network retrieval happens
   outside write transactions.
+
+Authentication and transient failures remain eligible when the process is
+planned again. Automated retry backoff and continuous authentication probing
+inside long yt-dlp tasks remain future hardening; failures are classified and
+visible in the common Admin log rather than retried in a tight loop.
 
 Acquisition logs and status counters must summarize batches. They must not keep
 an unbounded in-memory result list or emit full subtitle text.

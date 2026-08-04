@@ -3,7 +3,9 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from yt_subtitles.database import initialize_database
 from yt_subtitles.importers import import_subtitle_file
@@ -53,6 +55,7 @@ class PluginTests(unittest.TestCase):
                     "video_subtitle_availability",
                     "video_subtitle_cues",
                     "video_subtitle_tracks",
+                    "worker_processes",
                 ],
             )
             status, availability = plugin.handle_api(
@@ -130,6 +133,94 @@ class PluginTests(unittest.TestCase):
             self.assertIn(b".subtitle-toggle-chevron", browser_styles)
             self.assertIn(b"rotate(90deg)", browser_styles)
             self.assertIn(b".subtitle-availability", browser_styles)
+
+    def test_fetch_worker_plans_missing_videos_and_runs_acquisition(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            database = root / "subtitles.sqlite3"
+            config = root / "yt_subtitles.config.json"
+            config.write_text(
+                json.dumps(
+                    {
+                        "database": str(database),
+                        "download_directory": str(root / "transcripts"),
+                        "youtube_cookies": str(root / "cookies.txt"),
+                        "proxy": "socks5h://127.0.0.1:1080",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            (root / "cookies.txt").write_text("cookies", encoding="utf-8")
+            initialize_database(database)
+            subtitle = root / "Existing [LdkPZ8nZBEY].en.ttml"
+            subtitle.write_bytes(TTML)
+            import_subtitle_file(database, subtitle)
+            plugin = create_plugin()
+            plugin.start(FakeContext(root, config))
+
+            planning = Mock()
+            planning.library_videos.return_value = [
+                {"video_id": "LdkPZ8nZBEY", "title": "Existing"},
+                {"video_id": "abcdefghijk", "title": "Missing"},
+                {"video_id": "mnopqrstuvw", "title": "Recently checked"},
+            ]
+            planning.latest_worker_outcomes.return_value = {
+                "mnopqrstuvw": {
+                    "outcome": "no_track",
+                    "finished_at": datetime.now(timezone.utc)
+                    .isoformat(timespec="seconds")
+                    .replace("+00:00", "Z"),
+                }
+            }
+            tasks = list(plugin.plan_worker("fetch", planning, {}))
+
+            self.assertEqual(
+                tasks,
+                [
+                    {
+                        "task_id": "abcdefghijk",
+                        "subject_id": "abcdefghijk",
+                        "video_id": "abcdefghijk",
+                        "title": "Missing",
+                        "payload": {},
+                    }
+                ],
+            )
+            process = plugin.worker_processes()[0]
+            self.assertEqual(process["service"], "youtube")
+            self.assertEqual(process["adminSurface"], "advanced")
+
+            runtime = Mock()
+            runtime.stop_requested.return_value = False
+            acquisition = {
+                "targets": [
+                    {
+                        "status": "found",
+                        "subtitleFileCount": 2,
+                        "messages": ["downloaded"],
+                    }
+                ]
+            }
+            with patch(
+                "yt_subtitles.plugin.retrieve_subtitles",
+                return_value=acquisition,
+            ) as retrieve:
+                result = plugin.run_worker(
+                    "fetch",
+                    {"video_id": "abcdefghijk"},
+                    runtime,
+                )
+
+            self.assertEqual(result["outcome"], "found")
+            self.assertEqual(result["found"], 1)
+            retrieve.assert_called_once_with(
+                database,
+                ["abcdefghijk"],
+                output_directory=root / "transcripts",
+                cookie_file=root / "cookies.txt",
+                proxy_url="socks5h://127.0.0.1:1080",
+            )
+            runtime.log.assert_any_call("debug", "downloaded")
 
 
 if __name__ == "__main__":

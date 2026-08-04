@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import urllib.parse
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from . import __version__
-from .config import config_path, load_config
+from .acquisition import retrieve_subtitles
+from .config import config_path, load_config, optional_config_path
 from .database import INTEGRATION_CONTRACT_VERSION, SCHEMA_VERSION, database_status
 from .queries import (
     list_video_availability,
@@ -25,7 +27,7 @@ class YTSubtitlesPlugin:
     plugin_id = "subtitles"
     plugin_name = "YT Subtitles"
     plugin_version = __version__
-    plugin_api_version = 1
+    plugin_api_version = 2
     capabilities = frozenset(
         {
             "subtitle_search",
@@ -33,6 +35,7 @@ class YTSubtitlesPlugin:
             "video_subtitle_availability",
             "video_subtitle_tracks",
             "video_subtitle_cues",
+            "worker_processes",
         }
     )
     browser_assets = (
@@ -42,6 +45,7 @@ class YTSubtitlesPlugin:
 
     def __init__(self) -> None:
         self._database_path: Path | None = None
+        self._config: dict[str, Any] = {}
         self._filter_revision = ""
         self._filter_video_ids: frozenset[str] = frozenset()
         self._video_projections: dict[str, dict[str, str]] = {}
@@ -50,7 +54,151 @@ class YTSubtitlesPlugin:
         configured_path = str(context.plugin_config.get("config") or "").strip()
         own_config_path = context.resolve_path(configured_path) if configured_path else None
         own_config = load_config(own_config_path)
+        self._config = own_config
         self._database_path = config_path(own_config, "database")
+
+    def worker_processes(self) -> tuple[dict[str, Any], ...]:
+        try:
+            max_in_flight = max(
+                1,
+                min(20, int(self._config.get("worker_max_in_flight", 4))),
+            )
+        except (TypeError, ValueError):
+            max_in_flight = 4
+        hooks = (
+            ("library_update",)
+            if self._config.get("hook_library_update") is True
+            else ()
+        )
+        return (
+            {
+                "id": "fetch",
+                "name": "Fetch subtitles",
+                "description": (
+                    "Queue yt-dlp subtitle-only retrieval for library videos that "
+                    "do not yet have subtitle tracks."
+                ),
+                "service": "youtube",
+                "maxInFlight": max_in_flight,
+                "adminSurface": "advanced",
+                "buttonLabel": "Fetch subtitles",
+                "confirm": (
+                    "Queue subtitle retrieval for library videos without subtitles? "
+                    "The common worker queue can be stopped and resumed."
+                ),
+                "hooks": hooks,
+            },
+        )
+
+    def plan_worker(
+        self,
+        worker_id: str,
+        context: Any,
+        params: dict[str, Any],
+    ) -> Iterable[dict[str, Any]]:
+        del params
+        if worker_id != "fetch":
+            raise KeyError(worker_id)
+        status = self.status()
+        if status["state"] != "ready" or self._database_path is None:
+            raise RuntimeError("YT Subtitles is not ready")
+        existing_video_ids = frozenset(list_video_projections(self._database_path))
+        latest_outcomes = context.latest_worker_outcomes("fetch")
+        try:
+            stale_days = max(
+                0,
+                min(3650, int(self._config.get("acquisition_stale_days", 30))),
+            )
+        except (TypeError, ValueError):
+            stale_days = 30
+        cutoff = datetime.now(timezone.utc) - timedelta(days=stale_days)
+
+        def recently_checked_without_track(video_id: str) -> bool:
+            outcome = latest_outcomes.get(video_id) or {}
+            if str(outcome.get("outcome") or "") not in {
+                "no_track",
+                "unavailable",
+                "permanent_failure",
+            }:
+                return False
+            finished_at = str(outcome.get("finished_at") or "")
+            if not finished_at:
+                return False
+            try:
+                checked_at = datetime.fromisoformat(
+                    finished_at.replace("Z", "+00:00")
+                ).astimezone(timezone.utc)
+            except ValueError:
+                return False
+            return checked_at >= cutoff
+
+        return (
+            {
+                "task_id": video_id,
+                "subject_id": video_id,
+                "video_id": video_id,
+                "title": str(video.get("title") or ""),
+                "payload": {},
+            }
+            for video in context.library_videos()
+            if (video_id := str(video.get("video_id") or "").strip())
+            and video_id not in existing_video_ids
+            and not recently_checked_without_track(video_id)
+        )
+
+    def run_worker(
+        self,
+        worker_id: str,
+        task: dict[str, Any],
+        runtime: Any,
+    ) -> dict[str, Any]:
+        if worker_id != "fetch":
+            raise KeyError(worker_id)
+        if self._database_path is None:
+            raise RuntimeError("YT Subtitles is not ready")
+        video_id = str(task.get("video_id") or task.get("subject_id") or "").strip()
+        if not video_id:
+            raise ValueError("Fetch subtitles task requires a video ID")
+        if runtime.stop_requested():
+            return {
+                "outcome": "cancelled",
+                "processed": 0,
+                "skipped": 1,
+                "message": "Cancelled before subtitle retrieval started",
+            }
+        result = retrieve_subtitles(
+            self._database_path,
+            [video_id],
+            output_directory=config_path(self._config, "download_directory"),
+            cookie_file=optional_config_path(self._config, "youtube_cookies"),
+            proxy_url=str(self._config.get("proxy") or ""),
+        )
+        target = result["targets"][0]
+        outcome = str(target["status"])
+        for message in target.get("messages") or []:
+            runtime.log("debug", str(message))
+        if outcome == "found":
+            message = (
+                f"Fetched {int(target.get('subtitleFileCount') or 0)} subtitle "
+                f"track(s) for {video_id}"
+            )
+            level = "info"
+        elif outcome == "no_track":
+            message = f"No matching subtitle track is available for {video_id}"
+            level = "warn"
+        else:
+            message = f"Subtitle retrieval {outcome.replace('_', ' ')} for {video_id}"
+            level = "error" if outcome != "unavailable" else "warn"
+        runtime.log(level, message)
+        failed = outcome not in {"found", "no_track"}
+        return {
+            "outcome": outcome,
+            "processed": 1,
+            "found": 1 if outcome == "found" else 0,
+            "failed": 1 if failed else 0,
+            "skipped": 1 if outcome == "no_track" else 0,
+            "message": message,
+        }
 
     def status(self) -> dict[str, Any]:
         if self._database_path is None:
@@ -183,6 +331,7 @@ class YTSubtitlesPlugin:
 
     def shutdown(self) -> None:
         self._database_path = None
+        self._config = {}
         self._filter_revision = ""
         self._filter_video_ids = frozenset()
         self._video_projections = {}

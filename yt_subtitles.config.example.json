@@ -2,5 +2,8 @@
   "database": "yt_subtitles.sqlite3",
   "download_directory": "transcripts",
   "youtube_cookies": "",
-  "proxy": ""
+  "proxy": "",
+  "worker_max_in_flight": 4,
+  "acquisition_stale_days": 30,
+  "hook_library_update": false
 }

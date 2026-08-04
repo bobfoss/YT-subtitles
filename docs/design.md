@@ -63,7 +63,7 @@ The database keeps media IDs as opaque text, while the current YouTube importer
 requires the recognized 11-character ID in each source filename. Identifier-less
 media is deliberately outside the supported contract.
 
-## Plugin API version 1
+## Plugin API version 2
 
 The first host contract supports:
 
@@ -73,6 +73,10 @@ The first host contract supports:
 - status and capability reporting;
 - namespaced JSON GET routes;
 - failure containment around discovery, startup, and requests.
+- declared worker processes with Basic or Advanced Admin actions;
+- read-only task planning over canonical YT Library video projections;
+- common persistent queue dispatch, lifecycle hooks, service capacity, and
+  host-owned operational runs and logs.
 
 YT Subtitles initially exposes:
 
@@ -95,8 +99,9 @@ subtitle result cards, batch availability badges, and a lazy-loaded transcript
 panel on video detail pages. Disabling or removing the plugin prevents its
 assets from loading and leaves normal YT Library queries and presentation
 unchanged.
-The first acquisition primitive uses yt-dlp for bounded, synchronous,
-direct-video TTML retrieval and sends successful files through the existing
-idempotent importer. It does not add acquisition state to the catalog schema.
-Persistent bulk queueing remains deferred; its scale contract is defined in
-`scaling.md`.
+The acquisition primitive uses yt-dlp for bounded, synchronous, direct-video
+TTML retrieval and sends successful files through the existing idempotent
+importer. The `fetch` plugin worker plans that primitive as one task per video
+in YT Library's persistent queue. YT Library owns queue state, lifecycle rows,
+recent outcomes, and logs; YT Subtitles continues to own only captures and
+catalog data, so no acquisition tables are added to the subtitle schema.
