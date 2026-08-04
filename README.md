@@ -84,6 +84,13 @@ until `acquisition_stale_days` elapses. Set `worker_max_in_flight` to bound this
 plugin's own concurrency. `hook_library_update` is false by default; enabling
 it adds the same planning step to YT Library's Update process.
 
+The fetch process always subscribes to YT Library's targeted `video_scan`
+lifecycle hook. Entering an individual video ID or URL in Admin's existing scan
+control therefore queues both the normal YT Library metadata scan and an
+eligible subtitle retrieval for the resolved video ID. Playlist and channel
+targets do not emit this hook. A video that already has stored tracks, or has a
+recent terminal/no-track outcome, is still skipped by the normal fetch planner.
+
 With no parameters, the process plans every eligible library video. Target one
 or more 11-character YouTube video IDs by repeating `video_id` or by supplying
 comma-separated `video_ids` values:

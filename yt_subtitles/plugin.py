@@ -106,11 +106,9 @@ class YTSubtitlesPlugin:
             )
         except (TypeError, ValueError):
             max_in_flight = 4
-        hooks = (
-            ("library_update",)
-            if self._config.get("hook_library_update") is True
-            else ()
-        )
+        hooks = ["video_scan"]
+        if self._config.get("hook_library_update") is True:
+            hooks.append("library_update")
         return (
             {
                 "id": "fetch",
@@ -145,7 +143,7 @@ class YTSubtitlesPlugin:
                         ),
                     },
                 ),
-                "hooks": hooks,
+                "hooks": tuple(hooks),
             },
         )
 
