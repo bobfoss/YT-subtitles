@@ -22,6 +22,10 @@ transcript cues only when requested. The plugin owns and serves its
 `browser.css` and `browser.js` assets; YT Library supplies only the generic
 browser-plugin loader and lifecycle hooks.
 
+Every imported media item must have a recognized YouTube video ID. When that ID
+is absent from YT Library, the plugin can supply a read-only title projection so
+the host renders a virtual video without creating or hydrating a YT Library row.
+
 ## Local setup
 
 ```powershell

@@ -25,6 +25,34 @@ def _fts_query(value: str) -> str:
     return " AND ".join(f'"{token.replace(chr(34), chr(34) * 2)}"' for token in tokens)
 
 
+def list_video_projections(db_path: Path | str) -> dict[str, dict[str, str]]:
+    conn = connect(db_path, read_only=True)
+    try:
+        return {
+            str(row["video_id"]): {
+                "video_id": str(row["video_id"]),
+                "title": str(row["title"] or ""),
+            }
+            for row in conn.execute(
+                """
+                SELECT mi.media_id AS video_id,
+                       mi.title_snapshot AS title
+                FROM media_items mi
+                WHERE mi.service = 'youtube'
+                  AND EXISTS (
+                    SELECT 1
+                    FROM current_media_payloads current
+                    WHERE current.service = mi.service
+                      AND current.media_id = mi.media_id
+                  )
+                ORDER BY mi.media_id
+                """
+            )
+        }
+    finally:
+        conn.close()
+
+
 def list_video_tracks(db_path: Path | str, video_id: str) -> dict[str, Any]:
     conn = connect(db_path, read_only=True)
     try:

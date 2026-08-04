@@ -10,8 +10,8 @@ from . import __version__
 from .config import config_path, load_config
 from .database import INTEGRATION_CONTRACT_VERSION, SCHEMA_VERSION, database_status
 from .queries import (
-    list_subtitle_video_ids,
     list_video_availability,
+    list_video_projections,
     list_video_search_matches,
     list_video_tracks,
     load_track_cues,
@@ -29,6 +29,7 @@ class YTSubtitlesPlugin:
     capabilities = frozenset(
         {
             "subtitle_search",
+            "video_projections",
             "video_subtitle_availability",
             "video_subtitle_tracks",
             "video_subtitle_cues",
@@ -43,6 +44,7 @@ class YTSubtitlesPlugin:
         self._database_path: Path | None = None
         self._filter_revision = ""
         self._filter_video_ids: frozenset[str] = frozenset()
+        self._video_projections: dict[str, dict[str, str]] = {}
 
     def start(self, context: Any) -> None:
         configured_path = str(context.plugin_config.get("config") or "").strip()
@@ -76,7 +78,8 @@ class YTSubtitlesPlugin:
         revision = subtitle_catalog_revision(self._database_path)
         if revision != self._filter_revision:
             self._filter_revision = revision
-            self._filter_video_ids = list_subtitle_video_ids(self._database_path)
+            self._video_projections = list_video_projections(self._database_path)
+            self._filter_video_ids = frozenset(self._video_projections)
         search_match_ids = (
             search_subtitle_video_ids(self._database_path, query)
             if query.strip()
@@ -86,6 +89,14 @@ class YTSubtitlesPlugin:
             "video_ids": self._filter_video_ids,
             "search_match_ids": search_match_ids,
         }
+
+    def project_videos(self, video_ids: frozenset[str]) -> list[dict[str, str]]:
+        self.filter_videos("")
+        return [
+            dict(self._video_projections[video_id])
+            for video_id in sorted(video_ids)
+            if video_id in self._video_projections
+        ]
 
     def handle_api(
         self,
@@ -174,6 +185,7 @@ class YTSubtitlesPlugin:
         self._database_path = None
         self._filter_revision = ""
         self._filter_video_ids = frozenset()
+        self._video_projections = {}
 
 
 def create_plugin() -> YTSubtitlesPlugin:

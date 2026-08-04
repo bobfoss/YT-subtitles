@@ -11,6 +11,7 @@ from yt_subtitles.importers import (
     SubtitleImportPreflightError,
     import_subtitle_file,
     import_subtitle_files,
+    parse_filename,
     parse_time_expression,
     preflight_subtitle_files,
 )
@@ -30,6 +31,12 @@ TTML = b"""<?xml version="1.0" encoding="utf-8"?>
 
 
 class ImporterTests(unittest.TestCase):
+    def test_import_identity_requires_a_youtube_video_id(self) -> None:
+        identity = parse_filename("Example [LdkPZ8nZBEY].en.ttml")
+        self.assertEqual(identity.video_id, "LdkPZ8nZBEY")
+        with self.assertRaisesRegex(ValueError, r"\[VIDEO_ID\]"):
+            parse_filename("Example.en.ttml")
+
     def test_time_parser_supports_clock_and_unit_expressions(self) -> None:
         self.assertEqual(parse_time_expression("00:01:02.500"), 62_500)
         self.assertEqual(parse_time_expression("2.5s"), 2_500)

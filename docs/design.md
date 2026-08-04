@@ -19,7 +19,9 @@ those video IDs from its canonical video database.
 
 ## Data ownership
 
-- `media_items` contains portable media identity and an optional title snapshot.
+- `media_items` contains a required YouTube video ID and an optional title
+  snapshot. Imports without a determinable YouTube ID are rejected; titles and
+  subtitle content are never treated as identity substitutes.
 - `subtitle_tracks` distinguishes source tracks by service, media ID, language,
   source key, and track kind. A video can have any number of tracks.
 - `subtitle_payloads` stores each exact source payload once by SHA-256 as a
@@ -57,9 +59,9 @@ While the project is unpublished alpha, schema versions are compatibility
 markers rather than migration steps. An older local database is rejected with
 a rebuild instruction instead of being modified in place.
 
-The sidecar deliberately does not enforce YouTube's current 11-character ID
-shape in the database. Importers can recognize known filename conventions, but
-stored IDs remain opaque text.
+The database keeps media IDs as opaque text, while the current YouTube importer
+requires the recognized 11-character ID in each source filename. Identifier-less
+media is deliberately outside the supported contract.
 
 ## Plugin API version 1
 
@@ -79,6 +81,11 @@ YT Subtitles initially exposes:
 - `GET /api/plugins/subtitles/videos/{video_id}/tracks`
 - `GET /api/plugins/subtitles/videos/{video_id}/tracks/{track_id}/cues`
 - `GET /api/plugins/subtitles/search?q=...`
+
+The Python plugin contract also exposes read-only video projections containing
+the required YouTube ID and the sidecar title snapshot. YT Library may use a
+projection only when the ID has no canonical row in its own database; it never
+writes projected metadata into YT Library.
 
 The first frontend extension is capability-gated and keeps subtitle search
 outside YT Library's core query layer and templates. YT Subtitles owns the

@@ -49,6 +49,7 @@ class PluginTests(unittest.TestCase):
                 plugin.status()["capabilities"],
                 [
                     "subtitle_search",
+                    "video_projections",
                     "video_subtitle_availability",
                     "video_subtitle_cues",
                     "video_subtitle_tracks",
@@ -89,6 +90,10 @@ class PluginTests(unittest.TestCase):
             video_filter = plugin.filter_videos("")
             self.assertEqual(video_filter["video_ids"], frozenset({"LdkPZ8nZBEY"}))
             self.assertEqual(video_filter["search_match_ids"], frozenset())
+            self.assertEqual(
+                plugin.project_videos(frozenset({"LdkPZ8nZBEY", "missing"})),
+                [{"video_id": "LdkPZ8nZBEY", "title": "Example"}],
+            )
             search_filter = plugin.filter_videos("resistance")
             self.assertEqual(
                 search_filter["search_match_ids"],
