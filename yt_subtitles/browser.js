@@ -45,12 +45,6 @@
     return `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&t=${seconds}s`;
   }
 
-  function snippetHtml(value, escapeHtml) {
-    return escapeHtml(value)
-      .replaceAll('&lt;mark&gt;', '<mark>')
-      .replaceAll('&lt;/mark&gt;', '</mark>');
-  }
-
   async function decorateCoreResults(results, host, { query = '' } = {}) {
     const subtitleResults = results.filter(
       result => result?.pluginFacets?.subtitles === true
@@ -100,7 +94,7 @@
       body.append(snippet);
     }
     snippet.classList.add('subtitle-hit-snippet');
-    snippet.innerHTML = snippetHtml(String(match.snippet || ''), host.ui.escapeHtml);
+    snippet.innerHTML = host.ui.searchHighlight.snippetHtml(String(match.snippet || ''));
   }
 
   function preferredTracks(tracks) {

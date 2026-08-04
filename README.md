@@ -21,8 +21,10 @@ facet does not narrow the default video results. Facet and search-field
 selections belong to the active search and are not saved as filter preferences.
 Subtitle results link directly to the matching YouTube timestamp, and video
 detail pages load transcript cues only when requested. The plugin owns and
-serves its `browser.css` and `browser.js` assets; YT Library supplies only the
-generic browser-plugin loader and lifecycle hooks.
+serves its `browser.css` and `browser.js` assets. Its FTS snippets carry exact
+`<mark>` delimiters, which the generic YT Library
+`host.ui.searchHighlight.snippetHtml` API safely renders and styles alongside
+native title and description matches.
 
 Every imported media item must have a recognized YouTube video ID. When that ID
 is absent from YT Library, the plugin can supply a read-only title projection so
