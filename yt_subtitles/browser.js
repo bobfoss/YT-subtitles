@@ -251,8 +251,6 @@
         absentLabel: 'no subtitles',
         presentHashParam: 'with-subtitles',
         absentHashParam: 'without-subtitles',
-        presentDisabledPreferenceKey: 'plugins.subtitles.filters.present_disabled',
-        absentDisabledPreferenceKey: 'plugins.subtitles.filters.absent_disabled',
       },
     },
     videoDetail: {

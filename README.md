@@ -12,13 +12,15 @@ The base YT Library application does not depend on this package. Installing the
 package makes the plugin discoverable; explicitly enabling it in YT Library
 configuration activates it.
 
-When enabled, the browser exposes Subtitles as a top-level Search For category.
-The category is off by default; its saved `plugins.subtitles.search` filter
-preference overrides that default. Subtitle results link directly to the
-matching YouTube timestamp, and video detail pages load transcript cues only
-when requested. The plugin owns and serves its `browser.css` and `browser.js`
-assets; YT Library supplies only the generic browser-plugin loader and lifecycle
-hooks.
+When enabled, the browser exposes Subtitles as a video facet alongside
+Availability, Reactions, Completion, and Playlist membership. Both `no
+subtitles` and `subtitles` are selected on a fresh home load, so installing the
+plugin does not narrow the default video results. Facet selections belong to
+the active search and are not saved as filter preferences. Subtitle results
+link directly to the matching YouTube timestamp, and video detail pages load
+transcript cues only when requested. The plugin owns and serves its
+`browser.css` and `browser.js` assets; YT Library supplies only the generic
+browser-plugin loader and lifecycle hooks.
 
 ## Local setup
 
