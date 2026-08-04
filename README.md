@@ -94,6 +94,10 @@ and recent terminal/no-track outcomes retain the same skip behavior as a bulk
 plan. Invalid IDs return HTTP 400. At most 500 unique IDs may be targeted in
 one request.
 
+Advanced Admin's **Videos** panel exposes the same targeted path as a **Video
+ID** input with a **Fetch subtitles** button. The original YT Subtitles
+workstream button remains the bulk action.
+
 `import-files --dry-run` parses every supported file and reports ignored file
 types, errors, duplicate observations, content deduplication, and expected
 database changes without creating configuration or database files. A real

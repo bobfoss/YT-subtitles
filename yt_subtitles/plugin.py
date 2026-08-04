@@ -127,6 +127,24 @@ class YTSubtitlesPlugin:
                     "Queue subtitle retrieval for library videos without subtitles? "
                     "The common worker queue can be stopped and resumed."
                 ),
+                "adminActions": (
+                    {
+                        "id": "fetch-video",
+                        "placement": "videos",
+                        "surface": "advanced",
+                        "buttonLabel": "Fetch subtitles",
+                        "description": "Queue subtitle retrieval for one YouTube video.",
+                        "inputs": (
+                            {
+                                "name": "video_id",
+                                "label": "Video ID",
+                                "placeholder": "11-character YouTube ID",
+                                "required": True,
+                                "maxLength": 11,
+                            },
+                        ),
+                    },
+                ),
                 "hooks": hooks,
             },
         )

@@ -189,6 +189,10 @@ class PluginTests(unittest.TestCase):
             process = plugin.worker_processes()[0]
             self.assertEqual(process["service"], "youtube")
             self.assertEqual(process["adminSurface"], "advanced")
+            individual_action = process["adminActions"][0]
+            self.assertEqual(individual_action["placement"], "videos")
+            self.assertEqual(individual_action["inputs"][0]["name"], "video_id")
+            self.assertTrue(individual_action["inputs"][0]["required"])
 
             targeted_tasks = list(
                 plugin.plan_worker(
