@@ -190,6 +190,44 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(process["service"], "youtube")
             self.assertEqual(process["adminSurface"], "advanced")
 
+            targeted_tasks = list(
+                plugin.plan_worker(
+                    "fetch",
+                    planning,
+                    {
+                        "video_id": ["LdkPZ8nZBEY", "abcdefghijk"],
+                        "video_ids": ["zzzzzzzzzzz,abcdefghijk", "mnopqrstuvw"],
+                    },
+                )
+            )
+            self.assertEqual(
+                targeted_tasks,
+                [
+                    {
+                        "task_id": "abcdefghijk",
+                        "subject_id": "abcdefghijk",
+                        "video_id": "abcdefghijk",
+                        "title": "Missing",
+                        "payload": {},
+                    },
+                    {
+                        "task_id": "zzzzzzzzzzz",
+                        "subject_id": "zzzzzzzzzzz",
+                        "video_id": "zzzzzzzzzzz",
+                        "title": "",
+                        "payload": {},
+                    },
+                ],
+            )
+            with self.assertRaisesRegex(ValueError, "YouTube video ID"):
+                list(
+                    plugin.plan_worker(
+                        "fetch",
+                        planning,
+                        {"video_id": ["not-a-video-id"]},
+                    )
+                )
+
             runtime = Mock()
             runtime.stop_requested.return_value = False
             acquisition = {

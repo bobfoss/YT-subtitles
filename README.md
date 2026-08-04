@@ -80,6 +80,20 @@ until `acquisition_stale_days` elapses. Set `worker_max_in_flight` to bound this
 plugin's own concurrency. `hook_library_update` is false by default; enabling
 it adds the same planning step to YT Library's Update process.
 
+With no parameters, the process plans every eligible library video. Target one
+or more 11-character YouTube video IDs by repeating `video_id` or by supplying
+comma-separated `video_ids` values:
+
+```text
+POST /api/admin/plugins/subtitles/processes/fetch/enqueue?video_id=abcdefghijk
+POST /api/admin/plugins/subtitles/processes/fetch/enqueue?video_ids=abcdefghijk,mnopqrstuvw
+```
+
+Targeted IDs are deduplicated and may be absent from YT Library; stored tracks
+and recent terminal/no-track outcomes retain the same skip behavior as a bulk
+plan. Invalid IDs return HTTP 400. At most 500 unique IDs may be targeted in
+one request.
+
 `import-files --dry-run` parses every supported file and reports ignored file
 types, errors, duplicate observations, content deduplication, and expected
 database changes without creating configuration or database files. A real

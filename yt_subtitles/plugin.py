@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import urllib.parse
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from . import __version__
-from .acquisition import retrieve_subtitles
+from .acquisition import (
+    MAX_ACQUISITION_BATCH_SIZE,
+    YOUTUBE_VIDEO_ID,
+    retrieve_subtitles,
+)
 from .config import config_path, load_config, optional_config_path
 from .database import INTEGRATION_CONTRACT_VERSION, SCHEMA_VERSION, database_status
 from .queries import (
@@ -21,6 +26,42 @@ from .queries import (
     search_subtitles,
     subtitle_catalog_revision,
 )
+
+
+def _targeted_video_ids(params: dict[str, Any]) -> tuple[str, ...] | None:
+    targeted = False
+    requested: list[str] = []
+    for name in ("video_id", "video_ids"):
+        if name not in params:
+            continue
+        targeted = True
+        raw_values = params.get(name)
+        if isinstance(raw_values, str) or not isinstance(raw_values, Iterable):
+            values = (raw_values,)
+        else:
+            values = raw_values
+        for raw_value in values:
+            requested.extend(
+                video_id
+                for part in str(raw_value or "").split(",")
+                if (video_id := part.strip())
+            )
+    if not targeted:
+        return None
+    video_ids = tuple(dict.fromkeys(requested))
+    if not video_ids:
+        raise ValueError("At least one video_id is required for targeted fetching")
+    if len(video_ids) > MAX_ACQUISITION_BATCH_SIZE:
+        raise ValueError(
+            f"At most {MAX_ACQUISITION_BATCH_SIZE} video IDs may be targeted"
+        )
+    invalid = next(
+        (video_id for video_id in video_ids if not YOUTUBE_VIDEO_ID.fullmatch(video_id)),
+        "",
+    )
+    if invalid:
+        raise ValueError(f"Expected an 11-character YouTube video ID: {invalid}")
+    return video_ids
 
 
 class YTSubtitlesPlugin:
@@ -96,7 +137,6 @@ class YTSubtitlesPlugin:
         context: Any,
         params: dict[str, Any],
     ) -> Iterable[dict[str, Any]]:
-        del params
         if worker_id != "fetch":
             raise KeyError(worker_id)
         status = self.status()
@@ -112,6 +152,7 @@ class YTSubtitlesPlugin:
         except (TypeError, ValueError):
             stale_days = 30
         cutoff = datetime.now(timezone.utc) - timedelta(days=stale_days)
+        requested_video_ids = _targeted_video_ids(params)
 
         def recently_checked_without_track(video_id: str) -> bool:
             outcome = latest_outcomes.get(video_id) or {}
@@ -132,17 +173,36 @@ class YTSubtitlesPlugin:
                 return False
             return checked_at >= cutoff
 
+        library_videos = context.library_videos()
+        if requested_video_ids is None:
+            candidates = (
+                (video_id, str(video.get("title") or ""))
+                for video in library_videos
+                if (video_id := str(video.get("video_id") or "").strip())
+            )
+        else:
+            requested_set = frozenset(requested_video_ids)
+            titles = {
+                video_id: str(video.get("title") or "")
+                for video in library_videos
+                if (video_id := str(video.get("video_id") or "").strip())
+                and video_id in requested_set
+            }
+            candidates = (
+                (video_id, titles.get(video_id, ""))
+                for video_id in requested_video_ids
+            )
+
         return (
             {
                 "task_id": video_id,
                 "subject_id": video_id,
                 "video_id": video_id,
-                "title": str(video.get("title") or ""),
+                "title": title,
                 "payload": {},
             }
-            for video in context.library_videos()
-            if (video_id := str(video.get("video_id") or "").strip())
-            and video_id not in existing_video_ids
+            for video_id, title in candidates
+            if video_id not in existing_video_ids
             and not recently_checked_without_track(video_id)
         )
 
