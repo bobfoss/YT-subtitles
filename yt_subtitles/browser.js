@@ -4,6 +4,7 @@
   const browserApi = window.YTLibraryBrowserPlugins;
   if (!browserApi || browserApi.apiVersion !== 1) return;
   const videosWithSubtitles = new WeakSet();
+  const subtitleMatches = new WeakMap();
 
   function closedCaptionsIconHtml() {
     return `<svg class="subtitle-availability-icon" height="24" viewBox="0 0 24 24" width="24" focusable="false" aria-hidden="true"><path d="M21.20 3.01L21 3H3L2.79 3.01C2.30 3.06 1.84 3.29 1.51 3.65C1.18 4.02 .99 4.50 1 5V19L1.01 19.20C1.05 19.66 1.26 20.08 1.58 20.41C1.91 20.73 2.33 20.94 2.79 20.99L3 21H21L21.20 20.98C21.66 20.94 22.08 20.73 22.41 20.41C22.73 20.08 22.94 19.66 22.99 19.20L23 19V5C23.00 4.50 22.81 4.02 22.48 3.65C22.15 3.29 21.69 3.06 21.20 3.01ZM3 19V5H21V19H3ZM6.97 8.34C6.42 8.64 5.96 9.09 5.64 9.63L5.50 9.87C5.16 10.53 4.99 11.26 5 12L5.00 12.27C5.04 12.92 5.21 13.55 5.50 14.12L5.64 14.36C5.96 14.90 6.42 15.35 6.97 15.65L7.21 15.77C7.79 16.01 8.43 16.06 9.03 15.91L9.29 15.83C9.88 15.61 10.39 15.23 10.77 14.73C10.93 14.53 11.00 14.27 10.97 14.02C10.94 13.77 10.82 13.53 10.63 13.37C10.44 13.20 10.19 13.11 9.93 13.12C9.68 13.13 9.44 13.24 9.26 13.43L9.19 13.50C9.05 13.70 8.85 13.85 8.62 13.94L8.54 13.97C8.35 14.02 8.16 14.00 7.99 13.92L7.91 13.88C7.67 13.75 7.48 13.56 7.35 13.32L7.28 13.20C7.11 12.88 7.02 12.52 7.00 12.16L7 12C6.99 11.58 7.09 11.16 7.28 10.79L7.35 10.67C7.48 10.43 7.67 10.24 7.91 10.11C8.10 10.00 8.32 9.97 8.54 10.02L8.62 10.05C8.81 10.12 8.98 10.24 9.11 10.39L9.19 10.49L9.26 10.57C9.43 10.74 9.66 10.85 9.91 10.87C10.15 10.89 10.40 10.81 10.59 10.66C10.79 10.51 10.92 10.29 10.96 10.05C11.01 9.80 10.96 9.55 10.83 9.34L10.77 9.26L10.60 9.05C10.24 8.65 9.79 8.35 9.29 8.16L9.03 8.08C8.34 7.91 7.60 8.00 6.97 8.34ZM14.97 8.34C14.42 8.64 13.96 9.09 13.64 9.63L13.50 9.87C13.16 10.53 12.99 11.26 13 12L13.00 12.27C13.04 12.92 13.21 13.55 13.50 14.12L13.64 14.36C13.96 14.90 14.42 15.35 14.97 15.65L15.21 15.77C15.79 16.01 16.43 16.06 17.03 15.91L17.29 15.83C17.88 15.61 18.39 15.23 18.77 14.73C18.93 14.53 19.00 14.27 18.97 14.02C18.94 13.77 18.82 13.53 18.63 13.37C18.44 13.20 18.19 13.11 17.93 13.12C17.68 13.13 17.44 13.24 17.26 13.43L17.19 13.50C17.05 13.70 16.85 13.85 16.62 13.94L16.54 13.97C16.35 14.02 16.16 14.00 15.99 13.92L15.91 13.88C15.67 13.75 15.48 13.56 15.35 13.32L15.28 13.20C15.11 12.88 15.02 12.52 15.00 12.16L15 12C14.99 11.58 15.09 11.16 15.28 10.79L15.35 10.67C15.48 10.43 15.67 10.24 15.91 10.11C16.10 10.00 16.32 9.97 16.54 10.02L16.62 10.05C16.81 10.12 16.98 10.24 17.11 10.39L17.19 10.49L17.26 10.57C17.43 10.74 17.66 10.85 17.91 10.87C18.15 10.89 18.40 10.81 18.59 10.66C18.79 10.51 18.92 10.29 18.96 10.05C19.01 9.80 18.96 9.55 18.83 9.34L18.77 9.26L18.60 9.05C18.24 8.65 17.79 8.35 17.29 8.16L17.03 8.08C16.34 7.91 15.60 8.00 14.97 8.34Z" fill="white"></path></svg>`;
@@ -50,99 +51,49 @@
       .replaceAll('&lt;/mark&gt;', '</mark>');
   }
 
-  function plainSnippet(value) {
-    return String(value || '').replaceAll('<mark>', '').replaceAll('</mark>', '');
-  }
-
-  async function fetchSearch({ query, limit, offset }, host) {
-    const payload = await host.requestJson('search', { q: query, limit, offset });
-    const hits = payload.hits || [];
-    const libraryVideos = typeof host.libraryVideos === 'function'
-      ? await host.libraryVideos(hits.map(hit => hit.video_id))
-      : new Map();
-    return {
-      total: Number(payload.total || 0),
-      totalIsExact: payload.totalIsExact !== false,
-      results: hits.map(hit => ({
-        ...hit,
-        libraryVideo: libraryVideos.get(String(hit.video_id || '')) || null,
-      })),
-    };
-  }
-
-  async function decorateCoreResults(results, host) {
-    if (!host.supports('video_subtitle_availability')) return;
+  async function decorateCoreResults(results, host, { query = '' } = {}) {
     const videoIds = [...new Set(
       results.map(result => result?.item?.video_id || '').filter(Boolean)
     )];
-    const available = new Set();
-    for (let start = 0; start < videoIds.length; start += 100) {
-      const payload = await host.requestJson('videos', {
-        id: videoIds.slice(start, start + 100),
+    for (const result of results) {
+      const video = result?.item;
+      if (video?.video_id) videosWithSubtitles.add(video);
+    }
+    if (!query.trim()) return;
+    const matches = new Map();
+    for (let start = 0; start < videoIds.length; start += 500) {
+      const payload = await host.requestJson('matches', {
+        q: query,
+        id: videoIds.slice(start, start + 500),
       });
-      for (const [videoId, status] of Object.entries(payload.videos || {})) {
-        if (status.hasSubtitles) available.add(videoId);
+      for (const hit of payload.hits || []) {
+        if (hit?.video_id) matches.set(String(hit.video_id), hit);
       }
     }
     for (const result of results) {
       const video = result?.item;
-      if (!video || !available.has(video.video_id)) continue;
-      videosWithSubtitles.add(video);
+      const match = video ? matches.get(String(video.video_id || '')) : null;
+      if (match) subtitleMatches.set(video, match);
     }
   }
 
-  function decorateCoreResultCard(card, result) {
-    if (videosWithSubtitles.has(result?.item)) decorateSubtitleAvailability(card);
-  }
-
-  function renderSearchResult(hit, host) {
-    const videoId = String(hit.video_id || '');
-    const startMs = Number(hit.start_ms || 0);
-    const title = String(hit.media_title || '') || videoId;
-    const escapeHtml = host.ui.escapeHtml;
-    const catalogItem = Number(hit.catalog_item || 0) === 1;
-    const searchDetails = [
-      `<span>${escapeHtml(timestampLabel(startMs))}</span>`,
-      hit.language_tag ? `<span>${escapeHtml(hit.language_tag)}</span>` : '',
-    ];
-    const options = catalogItem
-      ? {
-          resultKind: 'Video',
-        }
-      : {
-          resultKind: 'Subtitle',
-          externalUrl: videoId ? watchUrl(videoId, startMs) : '',
-          badges: hit.is_original ? [{ label: 'Original track' }] : [],
-          details: searchDetails,
-          description: plainSnippet(hit.snippet),
-        };
-    const card = hit.libraryVideo && typeof host.ui.createSearchVideoCard === 'function'
-      ? host.ui.createSearchVideoCard(hit.libraryVideo, options)
-      : host.ui.createVideoCard({
-          ...options,
-          thumbnailPath: '',
-          progressVideo: {},
-          title,
-          localUrl: videoId ? host.ui.localVideoHref(videoId) : '',
-          externalUrl: options.externalUrl === undefined
-            ? (videoId ? watchUrl(videoId, 0) : '')
-            : options.externalUrl,
-          details: [
-            ...(options.details || []),
-            videoId ? `<span>${escapeHtml(videoId)}</span>` : '',
-          ],
-          channelHtml: '',
-          watchedHtml: '',
-          sparklineHtml: '',
-          description: options.description || '',
-        });
-    const snippet = catalogItem ? null : card.querySelector('.description');
-    if (snippet instanceof HTMLElement) {
-      snippet.classList.add('subtitle-hit-snippet');
-      snippet.innerHTML = snippetHtml(String(hit.snippet || ''), escapeHtml);
+  function decorateCoreResultCard(card, result, host) {
+    const video = result?.item;
+    if (videosWithSubtitles.has(video)) decorateSubtitleAvailability(card);
+    const match = subtitleMatches.get(video);
+    if (!match) return;
+    const resultKind = card.querySelector('.result-kind');
+    if (resultKind instanceof HTMLElement) resultKind.textContent = 'Subtitle';
+    let snippet = card.querySelector('.description');
+    if (!(snippet instanceof HTMLElement)) {
+      const body = card.querySelector('.body');
+      if (!(body instanceof HTMLElement)) return;
+      snippet = document.createElement('div');
+      snippet.className = 'description';
+      body.append(snippet);
     }
-    if (catalogItem) decorateSubtitleAvailability(card);
-    return card;
+    snippet.classList.add('subtitle-hit-snippet');
+    snippet.innerHTML = snippetHtml(String(match.snippet || ''), host.ui.escapeHtml);
   }
 
   function preferredTracks(tracks) {
@@ -276,23 +227,21 @@
       catalogCount: status => Number(status?.pluginStatus?.database?.mediaCount || 0),
       decorateCoreResults,
       decorateCoreResultCard,
-      fetch: fetchSearch,
-      fetchEmptyQuery: true,
-      forceRelevance: true,
+      forceRelevance: 'query',
       hashParam: 'subtitles',
       label: 'Subtitles',
       preset: {
         id: 'subtitles',
         label: 'Subtitles',
         section: 'videos',
-        sort: 'relevance',
+        sort: 'newest',
         preserveQuery: true,
         emptyMessage: ({ query }) => query
           ? 'No subtitle matches.'
           : 'No videos with subtitles.',
       },
       preferenceKey: 'plugins.subtitles.search',
-      renderResult: renderSearchResult,
+      videoFacet: true,
     },
     videoDetail: {
       capability: 'video_subtitle_tracks',

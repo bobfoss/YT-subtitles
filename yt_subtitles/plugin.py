@@ -10,10 +10,14 @@ from . import __version__
 from .config import config_path, load_config
 from .database import INTEGRATION_CONTRACT_VERSION, SCHEMA_VERSION, database_status
 from .queries import (
+    list_subtitle_video_ids,
     list_video_availability,
+    list_video_search_matches,
     list_video_tracks,
     load_track_cues,
+    search_subtitle_video_ids,
     search_subtitles,
+    subtitle_catalog_revision,
 )
 
 
@@ -37,6 +41,8 @@ class YTSubtitlesPlugin:
 
     def __init__(self) -> None:
         self._database_path: Path | None = None
+        self._filter_revision = ""
+        self._filter_video_ids: frozenset[str] = frozenset()
 
     def start(self, context: Any) -> None:
         configured_path = str(context.plugin_config.get("config") or "").strip()
@@ -63,6 +69,24 @@ class YTSubtitlesPlugin:
             "database": status,
         }
 
+    def filter_videos(self, query: str) -> dict[str, frozenset[str]]:
+        status = self.status()
+        if status["state"] != "ready" or self._database_path is None:
+            raise RuntimeError("YT Subtitles is not ready")
+        revision = subtitle_catalog_revision(self._database_path)
+        if revision != self._filter_revision:
+            self._filter_revision = revision
+            self._filter_video_ids = list_subtitle_video_ids(self._database_path)
+        search_match_ids = (
+            search_subtitle_video_ids(self._database_path, query)
+            if query.strip()
+            else frozenset()
+        )
+        return {
+            "video_ids": self._filter_video_ids,
+            "search_match_ids": search_match_ids,
+        }
+
     def handle_api(
         self,
         method: str,
@@ -83,6 +107,15 @@ class YTSubtitlesPlugin:
             try:
                 return 200, list_video_availability(
                     self._database_path,
+                    query.get("id") or [],
+                )
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
+        if path == "matches":
+            try:
+                return 200, list_video_search_matches(
+                    self._database_path,
+                    (query.get("q") or [""])[0],
                     query.get("id") or [],
                 )
             except ValueError as exc:
@@ -139,6 +172,8 @@ class YTSubtitlesPlugin:
 
     def shutdown(self) -> None:
         self._database_path = None
+        self._filter_revision = ""
+        self._filter_video_ids = frozenset()
 
 
 def create_plugin() -> YTSubtitlesPlugin:

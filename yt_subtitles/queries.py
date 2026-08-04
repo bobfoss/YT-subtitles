@@ -120,6 +120,142 @@ def list_video_availability(
     return {"videos": availability}
 
 
+def subtitle_catalog_revision(db_path: Path | str) -> str:
+    conn = connect(db_path, read_only=True)
+    try:
+        stats = conn.execute(
+            "SELECT updated_at FROM catalog_stats WHERE singleton = 1"
+        ).fetchone()
+        if stats is None:
+            raise RuntimeError("Subtitle catalog statistics are missing")
+        return str(stats["updated_at"])
+    finally:
+        conn.close()
+
+
+def list_subtitle_video_ids(db_path: Path | str) -> frozenset[str]:
+    conn = connect(db_path, read_only=True)
+    try:
+        return frozenset(
+            str(row[0])
+            for row in conn.execute(
+                """
+                SELECT DISTINCT media_id
+                FROM current_media_payloads
+                WHERE service = 'youtube'
+                """
+            )
+        )
+    finally:
+        conn.close()
+
+
+def search_subtitle_video_ids(
+    db_path: Path | str,
+    query: str,
+) -> frozenset[str]:
+    try:
+        match_query = _fts_query(query.strip())
+    except ValueError:
+        return frozenset()
+    conn = connect(db_path, read_only=True)
+    try:
+        return frozenset(
+            str(row[0])
+            for row in conn.execute(
+                """
+                SELECT DISTINCT m.media_id
+                FROM subtitle_search_fts
+                JOIN subtitle_search_segments s
+                  ON s.segment_id = subtitle_search_fts.rowid
+                JOIN current_media_payloads m
+                  ON m.content_sha256 = s.content_sha256
+                WHERE subtitle_search_fts MATCH ?
+                  AND m.service = 'youtube'
+                """,
+                (match_query,),
+            )
+        )
+    finally:
+        conn.close()
+
+
+def list_video_search_matches(
+    db_path: Path | str,
+    query: str,
+    video_ids: list[str],
+) -> dict[str, Any]:
+    ordered_ids = list(dict.fromkeys(value.strip() for value in video_ids if value.strip()))
+    if len(ordered_ids) > MAX_VIDEO_BATCH_SIZE:
+        raise ValueError(f"At most {MAX_VIDEO_BATCH_SIZE} video IDs may be requested")
+    if not ordered_ids:
+        return {"query": query.strip(), "hits": []}
+    try:
+        match_query = _fts_query(query.strip())
+    except ValueError:
+        return {"query": query.strip(), "hits": []}
+    placeholders = ",".join("?" for _ in ordered_ids)
+    conn = connect(db_path, read_only=True)
+    try:
+        selected_segments = conn.execute(
+            f"""
+            SELECT m.media_id AS video_id,
+                   MIN(s.segment_id) AS segment_id
+            FROM subtitle_search_fts
+            JOIN subtitle_search_segments s
+              ON s.segment_id = subtitle_search_fts.rowid
+            JOIN current_media_payloads m
+              ON m.content_sha256 = s.content_sha256
+            WHERE subtitle_search_fts MATCH ?
+              AND m.service = 'youtube'
+              AND m.media_id IN ({placeholders})
+            GROUP BY m.media_id
+            """,
+            (match_query, *ordered_ids),
+        ).fetchall()
+        if not selected_segments:
+            return {"query": query.strip(), "hits": []}
+        segment_ids = [int(row["segment_id"]) for row in selected_segments]
+        segment_placeholders = ",".join("?" for _ in segment_ids)
+        rows = conn.execute(
+            f"""
+            SELECT m.media_id AS video_id,
+                   t.track_id,
+                   t.source_track_key,
+                   t.language_tag,
+                   t.track_kind,
+                   t.is_original,
+                   s.start_ms,
+                   s.end_ms,
+                   snippet(subtitle_search_fts, 0, '<mark>', '</mark>', '…', 24) AS snippet
+            FROM subtitle_search_fts
+            JOIN subtitle_search_segments s
+              ON s.segment_id = subtitle_search_fts.rowid
+            JOIN current_media_payloads m
+              ON m.content_sha256 = s.content_sha256
+            JOIN subtitle_tracks t ON t.track_id = m.preferred_track_id
+            WHERE subtitle_search_fts MATCH ?
+              AND m.service = 'youtube'
+              AND s.segment_id IN ({segment_placeholders})
+            ORDER BY m.media_id, s.start_ms, t.track_id
+            """,
+            (match_query, *segment_ids),
+        ).fetchall()
+        requested_ids = set(ordered_ids)
+        hits_by_video: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            hit = dict(row)
+            video_id = str(hit["video_id"])
+            if video_id in requested_ids:
+                hits_by_video.setdefault(video_id, hit)
+        return {
+            "query": query.strip(),
+            "hits": [hits_by_video[video_id] for video_id in ordered_ids if video_id in hits_by_video],
+        }
+    finally:
+        conn.close()
+
+
 def load_payload_cues(db_path: Path | str, content_sha256: str) -> dict[str, Any]:
     conn = connect(db_path, read_only=True)
     try:

@@ -86,14 +86,31 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(catalog["total"], 1)
             self.assertEqual(catalog["hits"][0]["video_id"], "LdkPZ8nZBEY")
             self.assertEqual(catalog["hits"][0]["catalog_item"], 1)
+            video_filter = plugin.filter_videos("")
+            self.assertEqual(video_filter["video_ids"], frozenset({"LdkPZ8nZBEY"}))
+            self.assertEqual(video_filter["search_match_ids"], frozenset())
+            search_filter = plugin.filter_videos("resistance")
+            self.assertEqual(
+                search_filter["search_match_ids"],
+                frozenset({"LdkPZ8nZBEY"}),
+            )
+            status, matches = plugin.handle_api(
+                "GET",
+                "matches",
+                {"q": ["resistance"], "id": ["LdkPZ8nZBEY"]},
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(matches["hits"][0]["video_id"], "LdkPZ8nZBEY")
+            self.assertIn("<mark>", matches["hits"][0]["snippet"])
             content_type, browser_script = plugin.handle_browser_asset("browser.js")
             self.assertEqual(content_type, "text/javascript; charset=utf-8")
             self.assertIn(b"YTLibraryBrowserPlugins", browser_script)
-            self.assertIn(b"createSearchVideoCard", browser_script)
-            self.assertIn(b"libraryVideos", browser_script)
             self.assertIn(b"preset: {", browser_script)
-            self.assertIn(b"fetchEmptyQuery: true", browser_script)
+            self.assertIn(b"videoFacet: true", browser_script)
+            self.assertIn(b"forceRelevance: 'query'", browser_script)
+            self.assertIn(b"sort: 'newest'", browser_script)
             self.assertIn(b"decorateCoreResultCard", browser_script)
+            self.assertIn(b"host.requestJson('matches'", browser_script)
             self.assertIn(b"subtitle-availability-icon", browser_script)
             self.assertIn(b"No videos with subtitles.", browser_script)
             content_type, browser_styles = plugin.handle_browser_asset("browser.css")
