@@ -11,6 +11,9 @@ ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CONFIG_PATH = ROOT / "yt_subtitles.config.json"
 DEFAULT_CONFIG: dict[str, Any] = {
     "database": "yt_subtitles.sqlite3",
+    "download_directory": "transcripts",
+    "youtube_cookies": "",
+    "proxy": "",
 }
 
 
@@ -47,3 +50,8 @@ def config_path(config: dict[str, Any], key: str) -> Path:
         return value
     config_file = Path(str(config.get("_config_path") or DEFAULT_CONFIG_PATH)).resolve()
     return config_file.parent / value
+
+
+def optional_config_path(config: dict[str, Any], key: str) -> Path | None:
+    value = str(config.get(key) or "").strip()
+    return config_path(config, key) if value else None

@@ -8,7 +8,13 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .config import config_path, ensure_config_file, load_config
+from .acquisition import DEFAULT_SUBTITLE_LANGUAGES, retrieve_subtitles
+from .config import (
+    config_path,
+    ensure_config_file,
+    load_config,
+    optional_config_path,
+)
 from .database import database_status, initialize_database, validate_database
 from .importers import (
     SubtitleImportPreflightError,
@@ -47,6 +53,63 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=250,
         help="Commit this many unique observations per resumable transaction",
+    )
+    fetch_parser = subparsers.add_parser(
+        "fetch",
+        help="Retrieve TTML subtitles from direct YouTube video IDs or URLs",
+    )
+    fetch_parser.add_argument(
+        "targets",
+        nargs="*",
+        help="Direct YouTube video IDs or video URLs",
+    )
+    fetch_parser.add_argument(
+        "--video-id",
+        action="append",
+        default=[],
+        help="YouTube video ID; use --video-id=-ID for dash-leading IDs",
+    )
+    fetch_parser.add_argument(
+        "--language",
+        action="append",
+        default=None,
+        help=(
+            "yt-dlp subtitle language pattern; repeat for multiple patterns "
+            f"(default: {','.join(DEFAULT_SUBTITLE_LANGUAGES)})"
+        ),
+    )
+    source_group = fetch_parser.add_mutually_exclusive_group()
+    source_group.add_argument(
+        "--manual-only",
+        action="store_true",
+        help="Retrieve creator-provided subtitles only",
+    )
+    source_group.add_argument(
+        "--automatic-only",
+        action="store_true",
+        help="Retrieve automatically generated subtitles only",
+    )
+    fetch_parser.add_argument(
+        "--cookies",
+        type=Path,
+        default=None,
+        help="Netscape YouTube cookie file; yt-dlp receives a disposable copy",
+    )
+    fetch_parser.add_argument(
+        "--proxy",
+        default=None,
+        help="Proxy URL override, such as socks5h://127.0.0.1:1080",
+    )
+    fetch_parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Subtitle capture directory override",
+    )
+    fetch_parser.add_argument(
+        "--no-import",
+        action="store_true",
+        help="Download TTML files without importing them into the subtitle database",
     )
     search_parser = subparsers.add_parser("search", help="Search indexed subtitle text")
     search_parser.add_argument("query")
@@ -103,6 +166,40 @@ def main(argv: list[str] | None = None) -> None:
             )
             raise SystemExit(2) from None
         _print_json({"database": str(database), **result, "status": database_status(database)})
+        return
+    if command == "fetch":
+        targets = [*args.targets, *args.video_id]
+        if not targets:
+            raise SystemExit("fetch requires at least one video ID or direct video URL")
+        ensure_config_file(config)
+        output_directory = (
+            args.output.resolve()
+            if args.output is not None
+            else config_path(config, "download_directory")
+        )
+        cookie_file = (
+            args.cookies.resolve()
+            if args.cookies is not None
+            else optional_config_path(config, "youtube_cookies")
+        )
+        result = retrieve_subtitles(
+            database,
+            targets,
+            output_directory=output_directory,
+            cookie_file=cookie_file,
+            proxy_url=(
+                str(args.proxy)
+                if args.proxy is not None
+                else str(config.get("proxy") or "")
+            ),
+            languages=args.language,
+            include_manual=not args.automatic_only,
+            include_automatic=not args.manual_only,
+            import_downloads=not args.no_import,
+        )
+        _print_json({"database": str(database), **result})
+        if result["errorCount"]:
+            raise SystemExit(2)
         return
     if command == "search":
         _print_json(search_subtitles(database, args.query, limit=args.limit, offset=args.offset))

@@ -89,18 +89,27 @@ individually because they are user-driven and bounded.
 
 ## Acquisition design
 
-Bulk subtitle acquisition is deliberately separate from file import. Before it
-is implemented it must provide:
+The implemented backend primitive accepts at most 500 unique direct YouTube
+video IDs or video URLs per synchronous call. It uses yt-dlp to retrieve TTML
+without video or audio, keeps network work outside database transactions,
+protects configured cookie exports with disposable working copies, classifies
+per-video outcomes, and sends successful files through the same idempotent
+ingestion boundary as directory imports. It defaults to English tracks and
+supports explicit yt-dlp language patterns, manual-only, automatic-only,
+download-only, cookies, and proxy overrides. Captures are distributed across
+two-character video-ID prefix directories so retained rebuild sources do not
+accumulate in one unbounded directory.
+
+This primitive is intentionally not the eventual bulk scheduler. Before bulk
+acquisition or a UI starts work across the full library, it must add:
 
 - a persistent per-video acquisition state distinguishing unchecked, found,
   no-track, unavailable, authentication failure, transient failure, and
   permanent failure;
 - resumable queueing by opaque service and media ID, with bounded network
   concurrency, retry backoff, and continuously validated authentication;
-- direct-ID or direct-URL retrieval with no search fallback;
 - no repeated fetching of terminal or recently checked states unless policy
   says they are stale;
-- one normalized payload-ingestion boundary shared with file import;
 - chunked single-writer database commits while network retrieval happens
   outside write transactions.
 

@@ -95,5 +95,8 @@ subtitle result cards, batch availability badges, and a lazy-loaded transcript
 panel on video detail pages. Disabling or removing the plugin prevents its
 assets from loading and leaves normal YT Library queries and presentation
 unchanged.
-Subtitle acquisition remains deferred; its scale contract is defined in
-`scaling.md` before implementation.
+The first acquisition primitive uses yt-dlp for bounded, synchronous,
+direct-video TTML retrieval and sends successful files through the existing
+idempotent importer. It does not add acquisition state to the catalog schema.
+Persistent bulk queueing remains deferred; its scale contract is defined in
+`scaling.md`.

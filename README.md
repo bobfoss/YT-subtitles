@@ -29,14 +29,45 @@ the host renders a virtual video without creating or hydrating a YT Library row.
 ## Local setup
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e .
-.\.venv\Scripts\python.exe -m yt_subtitles.cli init
-.\.venv\Scripts\python.exe -m yt_subtitles.cli import-files .\samples --dry-run
-.\.venv\Scripts\python.exe -m yt_subtitles.cli import-files .\samples --batch-size 250
-.\.venv\Scripts\python.exe -m yt_subtitles.cli verify --full-payloads
-.\.venv\Scripts\python.exe -m yt_subtitles.cli search "resistance history"
+$python = "C:\Users\michael.keenan\personal\YT Library\.venv\Scripts\python.exe"
+& $python -m pip install -e .
+& $python -m yt_subtitles.cli init
+& $python -m yt_subtitles.cli import-files .\samples --dry-run
+& $python -m yt_subtitles.cli import-files .\samples --batch-size 250
+& $python -m yt_subtitles.cli fetch LdkPZ8nZBEY
+& $python -m yt_subtitles.cli verify --full-payloads
+& $python -m yt_subtitles.cli search "resistance history"
 ```
+
+YT Subtitles deliberately reuses the YT Library virtual environment. It does
+not create or use a YTS-local `.venv`.
+
+## Fetch subtitles with yt-dlp
+
+`fetch` accepts only direct YouTube video IDs and direct video URLs; it never
+uses search fallback and it disables playlist expansion. It downloads no video
+or audio. By default it asks yt-dlp for both creator-provided and automatic
+English subtitle tracks (`en.*`) in TTML, saves them under the ignored
+`transcripts/` directory sharded by the first two video-ID characters, and
+immediately sends each file through the same idempotent importer used by
+`import-files`.
+
+```powershell
+& $python -m yt_subtitles.cli fetch LdkPZ8nZBEY
+& $python -m yt_subtitles.cli fetch --video-id=-R3PbSzyD9I
+& $python -m yt_subtitles.cli fetch https://www.youtube.com/watch?v=LdkPZ8nZBEY --language all
+& $python -m yt_subtitles.cli fetch LdkPZ8nZBEY --manual-only
+& $python -m yt_subtitles.cli fetch LdkPZ8nZBEY --automatic-only --no-import
+& $python -m yt_subtitles.cli fetch LdkPZ8nZBEY --cookies "..\YT Library\YT cookies.txt" --proxy socks5h://127.0.0.1:1080
+```
+
+Repeat `--language` for multiple yt-dlp language patterns. `--output`,
+`--cookies`, and `--proxy` override `download_directory`, `youtube_cookies`,
+and `proxy` in `yt_subtitles.config.json`. The configured cookie export is
+copied to a temporary working file because yt-dlp treats its cookie file as
+read/write state. Batch calls are bounded to 500 unique video IDs and return a
+per-video status: `found`, `no_track`, `unavailable`,
+`authentication_failure`, `transient_failure`, or `permanent_failure`.
 
 `import-files --dry-run` parses every supported file and reports ignored file
 types, errors, duplicate observations, content deduplication, and expected
@@ -57,8 +88,9 @@ and require rebuilding the ignored database from source captures; migrations
 begin only when the project is ready to be published.
 
 `yt_subtitles.config.json`, `yt_subtitles.sqlite3`, and the entire `samples/`
-directory are local-only. Copy `yt_subtitles.config.example.json` when a custom
-database location is needed.
+and `transcripts/` directories are local-only. Copy
+`yt_subtitles.config.example.json` when custom database, capture, cookie, or
+proxy settings are needed.
 
 See [docs/design.md](docs/design.md) for the data and plugin boundaries and
 [docs/scaling.md](docs/scaling.md) for the measured scale envelope and the

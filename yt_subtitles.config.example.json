@@ -1,3 +1,6 @@
 {
-  "database": "yt_subtitles.sqlite3"
+  "database": "yt_subtitles.sqlite3",
+  "download_directory": "transcripts",
+  "youtube_cookies": "",
+  "proxy": ""
 }

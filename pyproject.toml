@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "yt-subtitles"
-version = "0.7.0"
+version = "0.8.0"
 description = "Standalone subtitle catalog and optional YT Library plugin"
 readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["yt-dlp[default]>=2026.7.4"]
 
 [project.scripts]
 yt-subtitles = "yt_subtitles.cli:main"
