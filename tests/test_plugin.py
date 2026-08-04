@@ -116,9 +116,14 @@ class PluginTests(unittest.TestCase):
             self.assertIn(b"host.requestJson('matches'", browser_script)
             self.assertIn(b"subtitle-availability-icon", browser_script)
             self.assertIn(b"No videos with subtitles.", browser_script)
+            self.assertIn(b"data-subtitle-toggle", browser_script)
+            self.assertIn(b"Hide transcript", browser_script)
+            self.assertIn(b"data-subtitle-more", browser_script)
             content_type, browser_styles = plugin.handle_browser_asset("browser.css")
             self.assertEqual(content_type, "text/css; charset=utf-8")
             self.assertIn(b".subtitle-panel", browser_styles)
+            self.assertIn(b".subtitle-toggle-chevron", browser_styles)
+            self.assertIn(b"rotate(90deg)", browser_styles)
             self.assertIn(b".subtitle-availability", browser_styles)
 
 

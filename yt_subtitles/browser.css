@@ -13,11 +13,17 @@
 .subtitle-panel-controls button { cursor: pointer; }
 .subtitle-panel-controls button:hover:not(:disabled) { background: var(--accent-soft); }
 .subtitle-panel-controls button:disabled { opacity: .5; cursor: default; }
+.subtitle-transcript-toggle { display: inline-flex; align-items: center; gap: 7px; }
+.subtitle-toggle-chevron { width: 16px; height: 16px; flex: 0 0 auto; transition: transform 160ms ease; }
+.subtitle-transcript-toggle[aria-expanded="true"] .subtitle-toggle-chevron { transform: rotate(90deg); }
 .subtitle-cue-status { min-height: 18px; margin-top: 8px; color: var(--muted); font-size: 12px; }
 .subtitle-cues { display: grid; margin-top: 4px; }
 .subtitle-cue { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.45; }
 .subtitle-cue-time { color: var(--muted); font-variant-numeric: tabular-nums; text-decoration: none; }
 .subtitle-cue-time:hover { color: var(--ink); text-decoration: underline; }
+.subtitle-load-more { margin-top: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 6px 9px; font: inherit; cursor: pointer; }
+.subtitle-load-more:hover:not(:disabled) { background: var(--accent-soft); }
+.subtitle-load-more:disabled { opacity: .5; cursor: default; }
 
 @media (max-width: 760px) {
   .subtitle-panel-heading { display: grid; }

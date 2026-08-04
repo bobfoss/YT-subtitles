@@ -139,13 +139,26 @@
     return row;
   }
 
+  function setTranscriptExpanded(panel, expanded) {
+    const toggle = panel.querySelector('[data-subtitle-toggle]');
+    const label = panel.querySelector('[data-subtitle-toggle-label]');
+    const content = panel.querySelector('[data-subtitle-content]');
+    if (toggle instanceof HTMLButtonElement) {
+      toggle.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    }
+    if (label instanceof HTMLElement) {
+      label.textContent = expanded ? 'Hide transcript' : 'Show transcript';
+    }
+    if (content instanceof HTMLElement) content.hidden = !expanded;
+  }
+
   async function loadCuePage(panel, host, append) {
     const videoId = panel.dataset.subtitlePanel || '';
     const select = panel.querySelector('[data-subtitle-track]');
     const trackId = select?.value || panel.dataset.subtitleTrackId || '';
     const cues = panel.querySelector('.subtitle-cues');
     const status = panel.querySelector('.subtitle-cue-status');
-    const button = panel.querySelector('[data-subtitle-load]');
+    const button = panel.querySelector('[data-subtitle-more]');
     if (!videoId || !trackId || !(cues instanceof HTMLElement)) return;
     const offset = append ? Number(panel.dataset.subtitleNextOffset || 0) : 0;
     if (button instanceof HTMLButtonElement) button.disabled = true;
@@ -165,7 +178,6 @@
       }
       if (button instanceof HTMLButtonElement) {
         button.hidden = loaded >= total;
-        button.textContent = 'Load more';
       }
     } catch (error) {
       if (status instanceof HTMLElement) {
@@ -186,6 +198,7 @@
     panel.className = 'card subtitle-panel';
     panel.dataset.subtitlePanel = videoId;
     panel.dataset.subtitleTrackId = String(tracks[0].track_id);
+    const contentId = `subtitle-content-${videoId.replace(/[^A-Za-z0-9_-]/g, '-')}`;
     const controls = tracks.length > 1
       ? `<label>Track <select data-subtitle-track>${tracks.map(track => (
           `<option value="${Number(track.track_id)}">${escapeHtml(trackLabel(track))}</option>`
@@ -199,16 +212,34 @@
         </div>
         <div class="subtitle-panel-controls">
           ${controls}
-          <button type="button" data-subtitle-load>Show transcript</button>
+          <button type="button" class="subtitle-transcript-toggle" data-subtitle-toggle aria-expanded="false" aria-controls="${escapeHtml(contentId)}">
+            <span data-subtitle-toggle-label>Show transcript</span>
+            <svg class="subtitle-toggle-chevron" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M9 18l6-6-6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path>
+            </svg>
+          </button>
         </div>
       </div>
-      <div class="subtitle-cue-status" aria-live="polite"></div>
-      <div class="subtitle-cues"></div>
+      <div id="${escapeHtml(contentId)}" data-subtitle-content hidden>
+        <div class="subtitle-cue-status" aria-live="polite"></div>
+        <div class="subtitle-cues"></div>
+        <button type="button" class="subtitle-load-more" data-subtitle-more hidden>Load more</button>
+      </div>
     `;
     panel.addEventListener('click', event => {
-      const button = event.target.closest('[data-subtitle-load]');
-      if (!(button instanceof HTMLButtonElement)) return;
-      void loadCuePage(panel, host, Number(panel.dataset.subtitleNextOffset || 0) > 0);
+      const toggle = event.target.closest('[data-subtitle-toggle]');
+      if (toggle instanceof HTMLButtonElement) {
+        const expanded = toggle.getAttribute('aria-expanded') === 'true';
+        setTranscriptExpanded(panel, !expanded);
+        if (!expanded && !panel.querySelector('.subtitle-cue')) {
+          void loadCuePage(panel, host, false);
+        }
+        return;
+      }
+      const loadMore = event.target.closest('[data-subtitle-more]');
+      if (loadMore instanceof HTMLButtonElement) {
+        void loadCuePage(panel, host, true);
+      }
     });
     panel.addEventListener('change', event => {
       const select = event.target.closest('[data-subtitle-track]');
@@ -218,10 +249,14 @@
       panel.querySelector('.subtitle-cues')?.replaceChildren();
       const status = panel.querySelector('.subtitle-cue-status');
       if (status instanceof HTMLElement) status.textContent = '';
-      const button = panel.querySelector('[data-subtitle-load]');
-      if (button instanceof HTMLButtonElement) {
-        button.hidden = false;
-        button.textContent = 'Show transcript';
+      const loadMore = panel.querySelector('[data-subtitle-more]');
+      if (loadMore instanceof HTMLButtonElement) loadMore.hidden = true;
+      const toggle = panel.querySelector('[data-subtitle-toggle]');
+      if (
+        toggle instanceof HTMLButtonElement
+        && toggle.getAttribute('aria-expanded') === 'true'
+      ) {
+        void loadCuePage(panel, host, false);
       }
     });
     return panel;
