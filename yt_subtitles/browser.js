@@ -52,14 +52,21 @@
   }
 
   async function decorateCoreResults(results, host, { query = '' } = {}) {
-    const videoIds = [...new Set(
-      results.map(result => result?.item?.video_id || '').filter(Boolean)
-    )];
-    for (const result of results) {
+    const subtitleResults = results.filter(
+      result => result?.pluginFacets?.subtitles === true
+    );
+    for (const result of subtitleResults) {
       const video = result?.item;
       if (video?.video_id) videosWithSubtitles.add(video);
     }
     if (!query.trim()) return;
+    const videoIds = [...new Set(
+      subtitleResults
+        .filter(result => (result.pluginSearchMatches || []).includes('subtitles'))
+        .map(result => result?.item?.video_id || '')
+        .filter(Boolean)
+    )];
+    if (!videoIds.length) return;
     const matches = new Map();
     for (let start = 0; start < videoIds.length; start += 500) {
       const payload = await host.requestJson('matches', {
@@ -228,7 +235,6 @@
       decorateCoreResults,
       decorateCoreResultCard,
       forceRelevance: 'query',
-      hashParam: 'subtitles',
       label: 'Subtitles',
       preset: {
         id: 'subtitles',
@@ -240,8 +246,14 @@
           ? 'No subtitle matches.'
           : 'No videos with subtitles.',
       },
-      preferenceKey: 'plugins.subtitles.search',
-      videoFacet: true,
+      videoFacet: {
+        presentLabel: 'subtitles',
+        absentLabel: 'no subtitles',
+        presentHashParam: 'with-subtitles',
+        absentHashParam: 'without-subtitles',
+        presentDisabledPreferenceKey: 'plugins.subtitles.filters.present_disabled',
+        absentDisabledPreferenceKey: 'plugins.subtitles.filters.absent_disabled',
+      },
     },
     videoDetail: {
       capability: 'video_subtitle_tracks',
