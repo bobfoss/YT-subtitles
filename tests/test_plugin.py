@@ -130,6 +130,8 @@ class PluginTests(unittest.TestCase):
             content_type, browser_styles = plugin.handle_browser_asset("browser.css")
             self.assertEqual(content_type, "text/css; charset=utf-8")
             self.assertIn(b".subtitle-panel", browser_styles)
+            self.assertIn(b".subtitle-hit-snippet", browser_styles)
+            self.assertIn(b"max-height: none", browser_styles)
             self.assertIn(b".subtitle-toggle-chevron", browser_styles)
             self.assertIn(b"rotate(90deg)", browser_styles)
             self.assertIn(b".subtitle-availability", browser_styles)

@@ -1,4 +1,4 @@
-.subtitle-hit-snippet { margin-top: 10px; color: var(--ink); font-size: 14px; line-height: 1.5; }
+.subtitle-hit-snippet { margin-top: 10px; color: var(--ink); font-size: 14px; line-height: 1.5; max-height: none; }
 .subtitle-hit-snippet mark { background: var(--accent-soft); color: inherit; border-radius: 2px; padding: 0 2px; }
 .subtitle-availability-host { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .subtitle-availability { display: inline-flex; align-items: center; gap: 4px; color: inherit; font: inherit; white-space: nowrap; }
