@@ -271,6 +271,11 @@
       decorateCoreResultCard,
       forceRelevance: 'query',
       label: 'Subtitles',
+      searchField: {
+        key: 'subtitles',
+        label: 'Subtitles',
+        defaultEnabled: true,
+      },
       preset: {
         id: 'subtitles',
         label: 'Subtitles',

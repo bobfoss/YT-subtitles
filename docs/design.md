@@ -91,14 +91,15 @@ the required YouTube ID and the sidecar title snapshot. YT Library may use a
 projection only when the ID has no canonical row in its own database; it never
 writes projected metadata into YT Library.
 
-The first frontend extension is capability-gated and keeps subtitle search
-outside YT Library's core query layer and templates. YT Subtitles owns the
-browser JavaScript and CSS served through the host's generic namespaced asset
-route. Those assets register an opt-in top-level Subtitles search category,
-subtitle result cards, batch availability badges, and a lazy-loaded transcript
-panel on video detail pages. Disabling or removing the plugin prevents its
-assets from loading and leaves normal YT Library queries and presentation
-unchanged.
+The first frontend extension is capability-gated and keeps subtitle text
+outside YT Library's database and templates. YT Subtitles owns the browser
+JavaScript and CSS served through the host's generic namespaced asset route.
+Those assets register a Subtitles field under Search in, an independent
+subtitle-presence video facet, subtitle result-card decoration, availability
+badges, and a lazy-loaded transcript panel on video detail pages. Search sends
+only matching video IDs and read-only projections into YT Library's generic
+query model. Disabling or removing the plugin prevents its assets from loading
+and leaves normal YT Library queries and presentation unchanged.
 The acquisition primitive uses yt-dlp for bounded, synchronous, direct-video
 TTML retrieval and sends successful files through the existing idempotent
 importer. The `fetch` plugin worker plans that primitive as one task per video
