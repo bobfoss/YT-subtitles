@@ -114,6 +114,14 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(content_type, "text/javascript; charset=utf-8")
             self.assertIn(b"YTLibraryBrowserPlugins", browser_script)
             self.assertIn(b"preset: {", browser_script)
+            self.assertIn(
+                b"preset: {\n        id: 'subtitled',\n        label: 'Subtitled',",
+                browser_script,
+            )
+            self.assertIn(
+                b"searchField: {\n        key: 'subtitles',\n        label: 'Subtitles',",
+                browser_script,
+            )
             self.assertIn(b"presentLabel: 'subtitles'", browser_script)
             self.assertIn(b"absentLabel: 'no subtitles'", browser_script)
             self.assertNotIn(b"presentDisabledPreferenceKey", browser_script)

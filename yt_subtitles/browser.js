@@ -271,8 +271,8 @@
         defaultEnabled: true,
       },
       preset: {
-        id: 'subtitles',
-        label: 'Subtitles',
+        id: 'subtitled',
+        label: 'Subtitled',
         section: 'videos',
         sort: 'newest',
         preserveQuery: true,
