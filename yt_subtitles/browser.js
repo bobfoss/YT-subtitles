@@ -263,7 +263,6 @@
       catalogCount: status => Number(status?.pluginStatus?.database?.mediaCount || 0),
       decorateCoreResults,
       decorateCoreResultCard,
-      forceRelevance: 'query',
       label: 'Subtitles',
       searchField: {
         key: 'subtitles',

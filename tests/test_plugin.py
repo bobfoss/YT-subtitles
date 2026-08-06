@@ -126,7 +126,7 @@ class PluginTests(unittest.TestCase):
             self.assertIn(b"absentLabel: 'no subtitles'", browser_script)
             self.assertNotIn(b"presentDisabledPreferenceKey", browser_script)
             self.assertNotIn(b"absentDisabledPreferenceKey", browser_script)
-            self.assertIn(b"forceRelevance: 'query'", browser_script)
+            self.assertNotIn(b"forceRelevance", browser_script)
             self.assertIn(b"searchField: {", browser_script)
             self.assertIn(b"key: 'subtitles'", browser_script)
             self.assertIn(b"defaultEnabled: true", browser_script)
