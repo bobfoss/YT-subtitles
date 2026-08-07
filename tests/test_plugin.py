@@ -275,10 +275,7 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(process["service"], "youtube")
             self.assertEqual(process["adminSurface"], "advanced")
             self.assertEqual(process["hooks"], ("video_scan", "clip_scan"))
-            individual_action = process["adminActions"][0]
-            self.assertEqual(individual_action["placement"], "videos")
-            self.assertEqual(individual_action["inputs"][0]["name"], "video_id")
-            self.assertTrue(individual_action["inputs"][0]["required"])
+            self.assertNotIn("adminActions", process)
 
             targeted_tasks = list(
                 plugin.plan_worker(

@@ -105,12 +105,13 @@ it adds the same planning step to YT Library's Update process.
 
 The fetch process always subscribes to YT Library's targeted `video_scan` and
 `clip_scan` lifecycle hooks. Entering an individual video ID or URL in Admin's
-existing scan control queues both the normal YT Library metadata scan and an
-eligible subtitle retrieval. After clip metadata resolves its source, the clip
-hook plans that source video through the same task identity. Playlist and
-channel targets do not emit these hooks. A source that already has stored
-tracks, or has a recent terminal/no-track outcome, is still skipped by the
-normal fetch planner.
+shared **Add to queue** control queues both the normal YT Library metadata scan
+and an eligible subtitle retrieval. This is the sole individual-video Admin
+control; the Plugins panel's **Fetch subtitles** button remains the bulk action.
+After clip metadata resolves its source, the clip hook plans that source video
+through the same task identity. Playlist and channel targets do not emit these
+hooks. A source that already has stored tracks, or has a recent terminal/no-track
+outcome, is still skipped by the normal fetch planner.
 
 With no parameters, the process plans every eligible library video. Target one
 or more 11-character YouTube video IDs by repeating `video_id` or by supplying
@@ -125,10 +126,6 @@ Targeted IDs are deduplicated and may be absent from YT Library; stored tracks
 and recent terminal/no-track outcomes retain the same skip behavior as a bulk
 plan. Invalid IDs return HTTP 400. At most 500 unique IDs may be targeted in
 one request.
-
-Advanced Admin's **Videos** panel exposes the same targeted path as a **Video
-ID** input with a **Fetch subtitles** button. The original YT Subtitles
-workstream button remains the bulk action.
 
 `import-files --dry-run` parses every supported file and reports ignored file
 types, errors, duplicate observations, content deduplication, and expected
