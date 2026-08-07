@@ -81,6 +81,17 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(cues["total"], 2)
             self.assertEqual(cues["limit"], 1)
             self.assertEqual(cues["cues"][0]["text"], "Resistance history begins.")
+            status, bounded_cues = plugin.handle_api(
+                "GET",
+                f"videos/LdkPZ8nZBEY/tracks/{track_id}/cues",
+                {"start_ms": ["1500"], "end_ms": ["3200"]},
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(bounded_cues["total"], 2)
+            self.assertEqual(bounded_cues["startMs"], 1500)
+            self.assertEqual(bounded_cues["endMs"], 3200)
+            self.assertEqual(bounded_cues["cues"][0]["startMs"], 1500)
+            self.assertEqual(bounded_cues["cues"][1]["endMs"], 3200)
             status, results = plugin.handle_api("GET", "search", {"q": ["resistance"]})
             self.assertEqual(status, 200)
             self.assertEqual(results["total"], 1)
@@ -183,6 +194,9 @@ class PluginTests(unittest.TestCase):
             self.assertIn(b"data-subtitle-toggle", browser_script)
             self.assertIn(b"Hide transcript", browser_script)
             self.assertIn(b"data-subtitle-more", browser_script)
+            self.assertIn(b"clipDetail: {", browser_script)
+            self.assertIn(b"render: renderClipPanel", browser_script)
+            self.assertIn(b"params.start_ms = panel.dataset.subtitleStartMs", browser_script)
             content_type, browser_styles = plugin.handle_browser_asset("browser.css")
             self.assertEqual(content_type, "text/css; charset=utf-8")
             self.assertIn(b".subtitle-panel", browser_styles)

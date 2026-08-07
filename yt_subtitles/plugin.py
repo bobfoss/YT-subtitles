@@ -487,12 +487,16 @@ class YTSubtitlesPlugin:
                 track_id = int(path_parts[3])
                 limit = int((query.get("limit") or ["500"])[0] or 500)
                 offset = int((query.get("offset") or ["0"])[0] or 0)
+                start_value = (query.get("start_ms") or [None])[0]
+                end_value = (query.get("end_ms") or [None])[0]
                 return 200, load_track_cues(
                     self._database_path,
                     video_id,
                     track_id,
                     limit=limit,
                     offset=offset,
+                    start_ms=None if start_value in (None, "") else int(start_value),
+                    end_ms=None if end_value in (None, "") else int(end_value),
                 )
             except KeyError as exc:
                 return 404, {"error": str(exc.args[0])}

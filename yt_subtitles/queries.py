@@ -489,9 +489,18 @@ def load_track_cues(
     *,
     limit: int = 500,
     offset: int = 0,
+    start_ms: int | None = None,
+    end_ms: int | None = None,
 ) -> dict[str, Any]:
     limit = max(1, min(int(limit), MAX_CUE_PAGE_SIZE))
     offset = max(0, int(offset))
+    if (start_ms is None) != (end_ms is None):
+        raise ValueError("Both start_ms and end_ms are required for bounded cues")
+    if start_ms is not None and end_ms is not None:
+        start_ms = max(0, int(start_ms))
+        end_ms = int(end_ms)
+        if end_ms <= start_ms:
+            raise ValueError("Cue end must be after its start")
     conn = connect(db_path, read_only=True)
     try:
         row = conn.execute(
@@ -516,6 +525,16 @@ def load_track_cues(
         raise KeyError(f"Subtitle track not found for video {video_id}: {track_id}")
     payload = load_payload_cues(db_path, str(row["content_sha256"]))
     cues = payload["cues"]
+    if start_ms is not None and end_ms is not None:
+        cues = [
+            {
+                **cue,
+                "startMs": max(start_ms, int(cue["startMs"])),
+                "endMs": min(end_ms, int(cue["endMs"])),
+            }
+            for cue in cues
+            if int(cue["startMs"]) < end_ms and int(cue["endMs"]) > start_ms
+        ]
     total = len(cues)
     if total and offset >= total:
         offset = ((total - 1) // limit) * limit
@@ -532,6 +551,8 @@ def load_track_cues(
         "total": total,
         "limit": limit,
         "offset": offset,
+        "startMs": start_ms,
+        "endMs": end_ms,
         "cues": cues[offset : offset + limit],
     }
 

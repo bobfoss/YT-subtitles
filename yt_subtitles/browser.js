@@ -179,9 +179,14 @@
     if (button instanceof HTMLButtonElement) button.disabled = true;
     if (status instanceof HTMLElement) status.textContent = 'Loading transcript...';
     try {
+      const params = { limit: 250, offset };
+      if (panel.dataset.subtitleStartMs && panel.dataset.subtitleEndMs) {
+        params.start_ms = panel.dataset.subtitleStartMs;
+        params.end_ms = panel.dataset.subtitleEndMs;
+      }
       const payload = await host.requestJson(
         `videos/${encodeURIComponent(videoId)}/tracks/${encodeURIComponent(trackId)}/cues`,
-        { limit: 250, offset },
+        params,
       );
       if (!append) cues.replaceChildren();
       cues.append(...(payload.cues || []).map(cue => cueRow(videoId, cue)));
@@ -203,7 +208,7 @@
     }
   }
 
-  async function renderVideoPanel(videoId, host) {
+  async function renderVideoPanel(videoId, host, options = {}) {
     if (!host.supports('video_subtitle_cues')) return null;
     const payload = await host.requestJson(`videos/${encodeURIComponent(videoId)}/tracks`);
     const tracks = preferredTracks(payload.tracks || []);
@@ -213,7 +218,12 @@
     panel.className = 'card subtitle-panel';
     panel.dataset.subtitlePanel = videoId;
     panel.dataset.subtitleTrackId = String(tracks[0].track_id);
-    const contentId = `subtitle-content-${videoId.replace(/[^A-Za-z0-9_-]/g, '-')}`;
+    if (options.startMs !== undefined && options.endMs !== undefined) {
+      panel.dataset.subtitleStartMs = String(options.startMs);
+      panel.dataset.subtitleEndMs = String(options.endMs);
+    }
+    const panelId = String(options.panelId || videoId);
+    const contentId = `subtitle-content-${panelId.replace(/[^A-Za-z0-9_-]/g, '-')}`;
     const controls = tracks.length > 1
       ? `<label>Track <select data-subtitle-track>${tracks.map(track => (
           `<option value="${Number(track.track_id)}">${escapeHtml(trackLabel(track))}</option>`
@@ -277,6 +287,18 @@
     return panel;
   }
 
+  async function renderClipPanel(clip, host) {
+    const videoId = String(clip?.source_video_id || '');
+    const clipId = String(clip?.clip_id || '');
+    const startMs = Number(clip?.start_ms);
+    const endMs = Number(clip?.end_ms);
+    if (!videoId || !clipId || !Number.isFinite(startMs) || !Number.isFinite(endMs)) {
+      return null;
+    }
+    if (startMs < 0 || endMs <= startMs) return null;
+    return renderVideoPanel(videoId, host, { panelId: clipId, startMs, endMs });
+  }
+
   browserApi.register({
     id: 'subtitles',
     search: {
@@ -317,6 +339,10 @@
     videoDetail: {
       capability: 'video_subtitle_tracks',
       render: renderVideoPanel,
+    },
+    clipDetail: {
+      capability: 'video_subtitle_tracks',
+      render: renderClipPanel,
     },
   });
 })();
