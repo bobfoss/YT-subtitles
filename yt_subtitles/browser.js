@@ -54,13 +54,15 @@
       if (video?.video_id) videosWithSubtitles.add(video);
     }
     if (!query.trim()) return;
+    const matchedResults = subtitleResults.filter(
+      result => (result.pluginSearchMatches || []).includes('subtitles')
+    );
     const videoIds = [...new Set(
-      subtitleResults
-        .filter(result => (result.pluginSearchMatches || []).includes('subtitles'))
+      matchedResults
+        .filter(result => result?.kind === 'video')
         .map(result => result?.item?.video_id || '')
         .filter(Boolean)
     )];
-    if (!videoIds.length) return;
     const matches = new Map();
     for (let start = 0; start < videoIds.length; start += 500) {
       const payload = await host.requestJson('matches', {
@@ -71,9 +73,28 @@
         if (hit?.video_id) matches.set(String(hit.video_id), hit);
       }
     }
+    const clipResults = matchedResults.filter(result => result?.kind === 'clip');
+    for (let start = 0; start < clipResults.length; start += 500) {
+      const batch = clipResults.slice(start, start + 500);
+      const payload = await host.requestJson('clip-matches', {
+        q: query,
+        clip: batch.map(result => {
+          const clip = result.item || {};
+          return [clip.clip_id, clip.source_video_id, clip.start_ms, clip.end_ms]
+            .map(value => String(value ?? ''))
+            .join('|');
+        }),
+      });
+      for (const hit of payload.hits || []) {
+        if (hit?.clip_id) matches.set(`clip:${String(hit.clip_id)}`, hit);
+      }
+    }
     for (const result of results) {
       const video = result?.item;
-      const match = video ? matches.get(String(video.video_id || '')) : null;
+      const key = result?.kind === 'clip'
+        ? `clip:${String(video?.clip_id || '')}`
+        : String(video?.video_id || '');
+      const match = video ? matches.get(key) : null;
       if (match) subtitleMatches.set(video, match);
     }
   }
@@ -268,7 +289,7 @@
         key: 'subtitles',
         label: 'Subtitles',
         defaultEnabled: true,
-        appliesToKinds: ['videos'],
+        appliesToKinds: ['videos', 'clips'],
       },
       preset: {
         id: 'subtitled',
@@ -285,6 +306,12 @@
         absentLabel: 'no subtitles',
         presentHashParam: 'with-subtitles',
         absentHashParam: 'without-subtitles',
+      },
+      clipFacet: {
+        presentLabel: 'subtitles',
+        absentLabel: 'no subtitles',
+        presentHashParam: 'clips-with-subtitles',
+        absentHashParam: 'clips-without-subtitles',
       },
     },
     videoDetail: {

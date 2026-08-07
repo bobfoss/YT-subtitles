@@ -14,8 +14,8 @@ Library configuration.
 
 YT Library never opens the sidecar for writing, migrates its schema, or creates
 cross-database foreign keys. The plugin opens its own database and returns video
-IDs, track metadata, timed search hits, and status data. YT Library may hydrate
-those video IDs from its canonical video database.
+or clip membership IDs, track metadata, timed search hits, and status data. YT
+Library may hydrate source video IDs from its canonical video database.
 
 ## Data ownership
 
@@ -89,6 +89,7 @@ YT Subtitles initially exposes:
 - `GET /api/plugins/subtitles/videos?id={video_id}` for bounded batch availability
 - `GET /api/plugins/subtitles/videos/{video_id}/tracks`
 - `GET /api/plugins/subtitles/videos/{video_id}/tracks/{track_id}/cues`
+- `GET /api/plugins/subtitles/clip-matches?q=...&clip={id|source|start|end}`
 - `GET /api/plugins/subtitles/search?q=...`
 
 The Python plugin contract also exposes read-only video projections containing
@@ -99,12 +100,16 @@ writes projected metadata into YT Library.
 The first frontend extension is capability-gated and keeps subtitle text
 outside YT Library's database and templates. YT Subtitles owns the browser
 JavaScript and CSS served through the host's generic namespaced asset route.
-Those assets register a Subtitles field under Search in, an independent
-subtitle-presence video facet, subtitle result-card decoration, availability
-badges, and a lazy-loaded transcript panel on video detail pages. Search sends
-only matching video IDs and read-only projections into YT Library's generic
-query model. Disabling or removing the plugin prevents its assets from loading
-and leaves normal YT Library queries and presentation unchanged.
+Those assets register a Subtitles field under Search in, independent
+subtitle-presence facets for videos and clips, subtitle result-card decoration,
+availability badges, and a lazy-loaded transcript panel on video detail pages.
+Clip membership is derived from its source video, but exact cues are reparsed
+and restricted to the clip's half-open `[start_ms, end_ms)` interval before a
+search match or snippet is returned. The source transcript remains stored once;
+clips add no sidecar rows or payload copies. Search sends only matching host IDs
+and read-only projections into YT Library's generic query model. Disabling or
+removing the plugin prevents its assets from loading and leaves normal YT
+Library queries and presentation unchanged.
 The acquisition primitive uses yt-dlp for bounded, synchronous, direct-video
 TTML retrieval and sends successful staging files through the existing
 idempotent importer. Once all returned tracks are stored, it removes the new
@@ -112,4 +117,7 @@ staging files. The `fetch` plugin worker plans that primitive as one task per
 video in YT Library's persistent queue. YT Library owns queue state, lifecycle
 rows, recent outcomes, and logs; YT Subtitles owns the catalog and any explicit
 download-only captures, so no acquisition tables are added to the subtitle
-schema.
+schema. The process subscribes to both `video_scan` and `clip_scan`. A clip hook
+resolves its source through the host planning context and queues the same
+source-video task identity, so multiple clips share acquisition and queue
+deduplication.

@@ -15,6 +15,7 @@ SEARCH_TOKEN = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*", re.UNICODE)
 MAX_EXACT_SEARCH_TOTAL = 10_000
 MAX_SEARCH_PAGE_SIZE = 500
 MAX_VIDEO_BATCH_SIZE = 500
+MAX_CLIP_BATCH_SIZE = 500
 MAX_CUE_PAGE_SIZE = 1_000
 
 
@@ -282,6 +283,165 @@ def list_video_search_matches(
         }
     finally:
         conn.close()
+
+
+def _highlight_bounded_text(text: str, query: str) -> str:
+    tokens = list(dict.fromkeys(SEARCH_TOKEN.findall(query)))
+    if not tokens:
+        return text
+    matches = list(
+        re.finditer(
+            "|".join(re.escape(token) for token in sorted(tokens, key=len, reverse=True)),
+            text,
+            flags=re.IGNORECASE,
+        )
+    )
+    if not matches:
+        return text
+    first = matches[0]
+    start = max(0, first.start() - 120)
+    end = min(len(text), first.end() + 220)
+    if start:
+        boundary = text.find(" ", start)
+        if boundary >= 0 and boundary < first.start():
+            start = boundary + 1
+    if end < len(text):
+        boundary = text.rfind(" ", first.end(), end)
+        if boundary > first.end():
+            end = boundary
+    excerpt = text[start:end]
+    pattern = re.compile(
+        "|".join(re.escape(token) for token in sorted(tokens, key=len, reverse=True)),
+        flags=re.IGNORECASE,
+    )
+    highlighted = pattern.sub(lambda match: f"<mark>{match.group(0)}</mark>", excerpt)
+    return f"{'…' if start else ''}{highlighted}{'…' if end < len(text) else ''}"
+
+
+def list_clip_search_matches(
+    db_path: Path | str,
+    query: str,
+    clips: list[dict[str, Any]],
+) -> dict[str, Any]:
+    ordered_clips: list[dict[str, Any]] = []
+    seen_clip_ids: set[str] = set()
+    for raw_clip in clips:
+        clip_id = str(raw_clip.get("clip_id") or "").strip()
+        source_video_id = str(raw_clip.get("source_video_id") or "").strip()
+        if not clip_id or not source_video_id or clip_id in seen_clip_ids:
+            continue
+        try:
+            start_ms = max(0, int(raw_clip.get("start_ms") or 0))
+            end_ms = int(raw_clip.get("end_ms") or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid subtitle bounds for clip {clip_id}") from exc
+        if end_ms <= start_ms:
+            raise ValueError(f"Clip end must be after its start: {clip_id}")
+        seen_clip_ids.add(clip_id)
+        ordered_clips.append(
+            {
+                "clip_id": clip_id,
+                "source_video_id": source_video_id,
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+            }
+        )
+    if len(ordered_clips) > MAX_CLIP_BATCH_SIZE:
+        raise ValueError(f"At most {MAX_CLIP_BATCH_SIZE} clips may be requested")
+    if not ordered_clips:
+        return {"query": query.strip(), "clipIds": [], "hits": []}
+
+    source_ids = list(
+        dict.fromkeys(clip["source_video_id"] for clip in ordered_clips)
+    )
+    placeholders = ",".join("?" for _ in source_ids)
+    conn = connect(db_path, read_only=True)
+    try:
+        available_sources = frozenset(
+            str(row[0])
+            for row in conn.execute(
+                f"""
+                SELECT DISTINCT media_id
+                FROM current_media_payloads
+                WHERE service = 'youtube' AND media_id IN ({placeholders})
+                """,
+                source_ids,
+            )
+        )
+        clip_ids = [
+            clip["clip_id"]
+            for clip in ordered_clips
+            if clip["source_video_id"] in available_sources
+        ]
+        try:
+            match_query = _fts_query(query.strip())
+        except ValueError:
+            return {"query": query.strip(), "clipIds": clip_ids, "hits": []}
+        rows = conn.execute(
+            f"""
+            SELECT DISTINCT m.media_id AS video_id,
+                   m.content_sha256,
+                   t.track_id,
+                   t.source_track_key,
+                   t.language_tag,
+                   t.track_kind,
+                   t.is_original
+            FROM subtitle_search_fts
+            JOIN subtitle_search_segments s
+              ON s.segment_id = subtitle_search_fts.rowid
+            JOIN current_media_payloads m
+              ON m.content_sha256 = s.content_sha256
+            JOIN subtitle_tracks t ON t.track_id = m.preferred_track_id
+            WHERE subtitle_search_fts MATCH ?
+              AND m.service = 'youtube'
+              AND m.media_id IN ({placeholders})
+            ORDER BY m.media_id, t.track_id
+            """,
+            (match_query, *source_ids),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    rows_by_source: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        rows_by_source.setdefault(str(row["video_id"]), []).append(dict(row))
+    payload_cache: dict[str, dict[str, Any]] = {}
+    query_tokens = {token.casefold() for token in SEARCH_TOKEN.findall(query)}
+    hits: list[dict[str, Any]] = []
+    for clip in ordered_clips:
+        for row in rows_by_source.get(clip["source_video_id"], []):
+            content_sha256 = str(row["content_sha256"])
+            payload = payload_cache.get(content_sha256)
+            if payload is None:
+                payload = load_payload_cues(db_path, content_sha256)
+                payload_cache[content_sha256] = payload
+            bounded_cues = [
+                cue
+                for cue in payload["cues"]
+                if int(cue["startMs"]) < clip["end_ms"]
+                and int(cue["endMs"]) > clip["start_ms"]
+            ]
+            bounded_text = " ".join(str(cue["text"]) for cue in bounded_cues).strip()
+            bounded_tokens = {
+                token.casefold() for token in SEARCH_TOKEN.findall(bounded_text)
+            }
+            if not bounded_text or not query_tokens.issubset(bounded_tokens):
+                continue
+            hit = {
+                "clip_id": clip["clip_id"],
+                "video_id": clip["source_video_id"],
+                "track_id": row["track_id"],
+                "source_track_key": row["source_track_key"],
+                "language_tag": row["language_tag"],
+                "track_kind": row["track_kind"],
+                "is_original": row["is_original"],
+                "start_ms": max(clip["start_ms"], int(bounded_cues[0]["startMs"])),
+                "end_ms": min(clip["end_ms"], int(bounded_cues[-1]["endMs"])),
+                "snippet": _highlight_bounded_text(bounded_text, query),
+            }
+            hits.append(hit)
+            break
+    return {"query": query.strip(), "clipIds": clip_ids, "hits": hits}
 
 
 def load_payload_cues(db_path: Path | str, content_sha256: str) -> dict[str, Any]:

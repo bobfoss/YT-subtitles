@@ -18,6 +18,7 @@ from .config import config_path, load_config, optional_config_path
 from .database import INTEGRATION_CONTRACT_VERSION, SCHEMA_VERSION, database_status
 from .queries import (
     list_video_availability,
+    list_clip_search_matches,
     list_video_projections,
     list_video_search_matches,
     list_video_tracks,
@@ -64,6 +65,34 @@ def _targeted_video_ids(params: dict[str, Any]) -> tuple[str, ...] | None:
     return video_ids
 
 
+def _targeted_clip_ids(params: dict[str, Any]) -> tuple[str, ...] | None:
+    targeted = False
+    requested: list[str] = []
+    for name in ("clip_id", "clip_ids"):
+        if name not in params:
+            continue
+        targeted = True
+        raw_values = params.get(name)
+        if isinstance(raw_values, str) or not isinstance(raw_values, Iterable):
+            values = (raw_values,)
+        else:
+            values = raw_values
+        for raw_value in values:
+            requested.extend(
+                clip_id
+                for part in str(raw_value or "").split(",")
+                if (clip_id := part.strip())
+            )
+    if not targeted:
+        return None
+    clip_ids = tuple(dict.fromkeys(requested))
+    if not clip_ids:
+        raise ValueError("At least one clip_id is required for targeted fetching")
+    if len(clip_ids) > MAX_ACQUISITION_BATCH_SIZE:
+        raise ValueError(f"At most {MAX_ACQUISITION_BATCH_SIZE} clip IDs may be targeted")
+    return clip_ids
+
+
 class YTSubtitlesPlugin:
     plugin_id = "subtitles"
     plugin_name = "YT Subtitles"
@@ -106,7 +135,7 @@ class YTSubtitlesPlugin:
             )
         except (TypeError, ValueError):
             max_in_flight = 4
-        hooks = ["video_scan"]
+        hooks = ["video_scan", "clip_scan"]
         if self._config.get("hook_library_update") is True:
             hooks.append("library_update")
         return (
@@ -169,6 +198,9 @@ class YTSubtitlesPlugin:
             stale_days = 30
         cutoff = datetime.now(timezone.utc) - timedelta(days=stale_days)
         requested_video_ids = _targeted_video_ids(params)
+        requested_clip_ids = _targeted_clip_ids(params)
+        if requested_video_ids is not None and requested_clip_ids is not None:
+            raise ValueError("Target either video IDs or clip IDs, not both")
 
         def recently_checked_without_track(video_id: str) -> bool:
             outcome = latest_outcomes.get(video_id) or {}
@@ -190,7 +222,29 @@ class YTSubtitlesPlugin:
             return checked_at >= cutoff
 
         library_videos = context.library_videos()
-        if requested_video_ids is None:
+        if requested_clip_ids is not None:
+            requested_set = frozenset(requested_clip_ids)
+            clip_sources = {
+                str(clip.get("clip_id") or "").strip(): (
+                    str(clip.get("source_video_id") or "").strip(),
+                    str(clip.get("source_title") or ""),
+                )
+                for clip in context.library_clips()
+                if str(clip.get("clip_id") or "").strip() in requested_set
+            }
+            missing = next(
+                (clip_id for clip_id in requested_clip_ids if clip_id not in clip_sources),
+                "",
+            )
+            if missing:
+                raise ValueError(f"Clip is not available in the library: {missing}")
+            candidates = (
+                (source_video_id, title)
+                for clip_id in requested_clip_ids
+                for source_video_id, title in (clip_sources[clip_id],)
+                if source_video_id
+            )
+        elif requested_video_ids is None:
             candidates = (
                 (video_id, str(video.get("title") or ""))
                 for video in library_videos
@@ -209,6 +263,9 @@ class YTSubtitlesPlugin:
                 for video_id in requested_video_ids
             )
 
+        candidate_titles: dict[str, str] = {}
+        for video_id, title in candidates:
+            candidate_titles.setdefault(video_id, title)
         return (
             {
                 "task_id": video_id,
@@ -217,7 +274,7 @@ class YTSubtitlesPlugin:
                 "title": title,
                 "payload": {},
             }
-            for video_id, title in candidates
+            for video_id, title in candidate_titles.items()
             if video_id not in existing_video_ids
             and not recently_checked_without_track(video_id)
         )
@@ -317,6 +374,46 @@ class YTSubtitlesPlugin:
             "search_match_ids": search_match_ids,
         }
 
+    def filter_clips(
+        self,
+        query: str,
+        clips: Iterable[dict[str, Any]],
+    ) -> dict[str, frozenset[str]]:
+        status = self.status()
+        if status["state"] != "ready" or self._database_path is None:
+            raise RuntimeError("YT Subtitles is not ready")
+        clip_rows = list(clips)
+        self.filter_videos("")
+        clip_ids = {
+            str(clip.get("clip_id") or "").strip()
+            for clip in clip_rows
+            if str(clip.get("source_video_id") or "").strip()
+            in self._filter_video_ids
+            and str(clip.get("clip_id") or "").strip()
+        }
+        search_match_ids: set[str] = set()
+        matching_sources = (
+            search_subtitle_video_ids(self._database_path, query)
+            if query.strip()
+            else frozenset()
+        )
+        candidate_clips = [
+            clip
+            for clip in clip_rows
+            if str(clip.get("source_video_id") or "").strip() in matching_sources
+        ]
+        for start in range(0, len(candidate_clips), 500):
+            result = list_clip_search_matches(
+                self._database_path,
+                query,
+                candidate_clips[start : start + 500],
+            )
+            search_match_ids.update(hit["clip_id"] for hit in result["hits"])
+        return {
+            "clip_ids": frozenset(clip_ids),
+            "search_match_ids": frozenset(search_match_ids),
+        }
+
     def project_videos(self, video_ids: frozenset[str]) -> list[dict[str, str]]:
         self.filter_videos("")
         return [
@@ -357,6 +454,26 @@ class YTSubtitlesPlugin:
                     query.get("id") or [],
                 )
             except ValueError as exc:
+                return 400, {"error": str(exc)}
+        if path == "clip-matches":
+            clips = []
+            try:
+                for value in query.get("clip") or []:
+                    clip_id, source_video_id, start_ms, end_ms = value.split("|", 3)
+                    clips.append(
+                        {
+                            "clip_id": urllib.parse.unquote(clip_id),
+                            "source_video_id": source_video_id,
+                            "start_ms": int(start_ms),
+                            "end_ms": int(end_ms),
+                        }
+                    )
+                return 200, list_clip_search_matches(
+                    self._database_path,
+                    (query.get("q") or [""])[0],
+                    clips,
+                )
+            except (TypeError, ValueError) as exc:
                 return 400, {"error": str(exc)}
         path_parts = path.split("/")
         if (

@@ -12,8 +12,8 @@ The base YT Library application does not depend on this package. Installing the
 package makes the plugin discoverable; explicitly enabling it in YT Library
 configuration activates it.
 
-When enabled, the browser exposes Subtitles under **Search in** and as a video
-facet alongside Availability, Reactions, Completion, and Playlist membership.
+When enabled, the browser exposes Subtitles under **Search in** and as separate
+video and clip facets alongside each category's native filters.
 The search field is selected by default and contributes transcript matches
 without narrowing results to videos with subtitles. Both `no subtitles` and
 `subtitles` are also selected on a fresh home load, so the independent presence
@@ -25,6 +25,11 @@ serves its `browser.css` and `browser.js` assets. Its FTS snippets carry exact
 `<mark>` delimiters, which the generic YT Library
 `host.ui.searchHighlight.snippetHtml` API safely renders and styles alongside
 native title and description matches.
+
+Clips reuse the canonical transcript of their source video. Search reparses the
+exact stored cues and only returns a clip when the query occurs inside that
+clip's start/end interval; source-video text before or after the clip is not a
+clip match and no duplicate clip transcript is stored.
 
 Every imported media item must have a recognized YouTube video ID. When that ID
 is absent from YT Library, the plugin can supply a read-only title projection so
@@ -95,12 +100,14 @@ until `acquisition_stale_days` elapses. Set `worker_max_in_flight` to bound this
 plugin's own concurrency. `hook_library_update` is false by default; enabling
 it adds the same planning step to YT Library's Update process.
 
-The fetch process always subscribes to YT Library's targeted `video_scan`
-lifecycle hook. Entering an individual video ID or URL in Admin's existing scan
-control therefore queues both the normal YT Library metadata scan and an
-eligible subtitle retrieval for the resolved video ID. Playlist and channel
-targets do not emit this hook. A video that already has stored tracks, or has a
-recent terminal/no-track outcome, is still skipped by the normal fetch planner.
+The fetch process always subscribes to YT Library's targeted `video_scan` and
+`clip_scan` lifecycle hooks. Entering an individual video ID or URL in Admin's
+existing scan control queues both the normal YT Library metadata scan and an
+eligible subtitle retrieval. After clip metadata resolves its source, the clip
+hook plans that source video through the same task identity. Playlist and
+channel targets do not emit these hooks. A source that already has stored
+tracks, or has a recent terminal/no-track outcome, is still skipped by the
+normal fetch planner.
 
 With no parameters, the process plans every eligible library video. Target one
 or more 11-character YouTube video IDs by repeating `video_id` or by supplying

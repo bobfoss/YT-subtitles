@@ -102,6 +102,47 @@ class PluginTests(unittest.TestCase):
                 search_filter["search_match_ids"],
                 frozenset({"LdkPZ8nZBEY"}),
             )
+            clips = [
+                {
+                    "clip_id": "UgkxInside",
+                    "source_video_id": "LdkPZ8nZBEY",
+                    "start_ms": 1_000,
+                    "end_ms": 2_500,
+                },
+                {
+                    "clip_id": "UgkxOutside",
+                    "source_video_id": "LdkPZ8nZBEY",
+                    "start_ms": 4_000,
+                    "end_ms": 6_000,
+                },
+            ]
+            clip_filter = plugin.filter_clips("resistance", clips)
+            self.assertEqual(
+                clip_filter["clip_ids"],
+                frozenset({"UgkxInside", "UgkxOutside"}),
+            )
+            self.assertEqual(
+                clip_filter["search_match_ids"],
+                frozenset({"UgkxInside"}),
+            )
+            status, clip_matches = plugin.handle_api(
+                "GET",
+                "clip-matches",
+                {
+                    "q": ["resistance"],
+                    "clip": [
+                        "UgkxInside|LdkPZ8nZBEY|1000|2500",
+                        "UgkxOutside|LdkPZ8nZBEY|4000|6000",
+                    ],
+                },
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(clip_matches["clipIds"], ["UgkxInside", "UgkxOutside"])
+            self.assertEqual(
+                [hit["clip_id"] for hit in clip_matches["hits"]],
+                ["UgkxInside"],
+            )
+            self.assertIn("<mark>Resistance</mark>", clip_matches["hits"][0]["snippet"])
             status, matches = plugin.handle_api(
                 "GET",
                 "matches",
@@ -130,7 +171,8 @@ class PluginTests(unittest.TestCase):
             self.assertIn(b"searchField: {", browser_script)
             self.assertIn(b"key: 'subtitles'", browser_script)
             self.assertIn(b"defaultEnabled: true", browser_script)
-            self.assertIn(b"appliesToKinds: ['videos']", browser_script)
+            self.assertIn(b"appliesToKinds: ['videos', 'clips']", browser_script)
+            self.assertIn(b"clipFacet: {", browser_script)
             self.assertIn(b"sort: 'newest'", browser_script)
             self.assertIn(b"decorateCoreResultCard", browser_script)
             self.assertIn(b"host.requestJson('matches'", browser_script)
@@ -206,7 +248,7 @@ class PluginTests(unittest.TestCase):
             process = plugin.worker_processes()[0]
             self.assertEqual(process["service"], "youtube")
             self.assertEqual(process["adminSurface"], "advanced")
-            self.assertEqual(process["hooks"], ("video_scan",))
+            self.assertEqual(process["hooks"], ("video_scan", "clip_scan"))
             individual_action = process["adminActions"][0]
             self.assertEqual(individual_action["placement"], "videos")
             self.assertEqual(individual_action["inputs"][0]["name"], "video_id")
@@ -261,6 +303,24 @@ class PluginTests(unittest.TestCase):
                 )
             )
             self.assertEqual(hooked_tasks, targeted_tasks[:1])
+
+            planning.library_clips.return_value = [
+                {
+                    "clip_id": "UgkxWorkerClip",
+                    "source_video_id": "abcdefghijk",
+                    "source_title": "Missing",
+                    "start_ms": 1_000,
+                    "end_ms": 2_000,
+                }
+            ]
+            clip_hooked_tasks = list(
+                plugin.plan_worker(
+                    "fetch",
+                    planning,
+                    {"hook": "clip_scan", "clip_id": ["UgkxWorkerClip"]},
+                )
+            )
+            self.assertEqual(clip_hooked_tasks, targeted_tasks[:1])
 
             runtime = Mock()
             runtime.stop_requested.return_value = False
