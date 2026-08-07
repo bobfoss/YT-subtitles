@@ -130,6 +130,7 @@ class PluginTests(unittest.TestCase):
             self.assertIn(b"searchField: {", browser_script)
             self.assertIn(b"key: 'subtitles'", browser_script)
             self.assertIn(b"defaultEnabled: true", browser_script)
+            self.assertIn(b"appliesToKinds: ['videos']", browser_script)
             self.assertIn(b"sort: 'newest'", browser_script)
             self.assertIn(b"decorateCoreResultCard", browser_script)
             self.assertIn(b"host.requestJson('matches'", browser_script)

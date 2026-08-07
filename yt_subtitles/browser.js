@@ -268,6 +268,7 @@
         key: 'subtitles',
         label: 'Subtitles',
         defaultEnabled: true,
+        appliesToKinds: ['videos'],
       },
       preset: {
         id: 'subtitled',
