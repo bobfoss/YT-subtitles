@@ -165,6 +165,7 @@ class PluginTests(unittest.TestCase):
             content_type, browser_script = plugin.handle_browser_asset("browser.js")
             self.assertEqual(content_type, "text/javascript; charset=utf-8")
             self.assertIn(b"YTLibraryBrowserPlugins", browser_script)
+            self.assertIn(b"browserApi.apiVersion !== 2", browser_script)
             self.assertIn(b"preset: {", browser_script)
             self.assertIn(
                 b"preset: {\n        id: 'subtitled',\n        label: 'Subtitled',",
@@ -185,7 +186,17 @@ class PluginTests(unittest.TestCase):
             self.assertIn(b"appliesToKinds: ['videos', 'clips']", browser_script)
             self.assertIn(b"clipFacet: {", browser_script)
             self.assertIn(b"sort: 'newest'", browser_script)
-            self.assertIn(b"decorateCoreResultCard", browser_script)
+            self.assertIn(b"browserApi.features?.entityCards !== 1", browser_script)
+            self.assertIn(b"browserApi.features?.searchResultPresentations !== 1", browser_script)
+            self.assertIn(b"entityCards: {", browser_script)
+            self.assertIn(b"capability: 'video_subtitle_availability'", browser_script)
+            self.assertIn(b"primaryMetadata: [metadata]", browser_script)
+            self.assertIn(b"resultPresentation: {", browser_script)
+            self.assertIn(b"render: renderSearchResultPresentation", browser_script)
+            self.assertNotIn(b"decorateCoreResults", browser_script)
+            self.assertNotIn(b"decorateCoreResultCard", browser_script)
+            self.assertNotIn(b"videosWithSubtitles", browser_script)
+            self.assertIn(b"host.requestJson('videos'", browser_script)
             self.assertIn(b"host.requestJson('matches'", browser_script)
             self.assertIn(b"host.ui.searchHighlight.snippetHtml", browser_script)
             self.assertNotIn(b"function snippetHtml", browser_script)
@@ -206,6 +217,7 @@ class PluginTests(unittest.TestCase):
             self.assertIn(b".subtitle-toggle-chevron", browser_styles)
             self.assertIn(b"rotate(90deg)", browser_styles)
             self.assertIn(b".subtitle-availability", browser_styles)
+            self.assertNotIn(b".subtitle-availability-host", browser_styles)
 
     def test_fetch_worker_plans_missing_videos_and_runs_acquisition(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

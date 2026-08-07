@@ -20,8 +20,11 @@ without narrowing results to videos with subtitles. Both `no subtitles` and
 facet does not narrow the default video results. Facet and search-field
 selections belong to the active search and are not saved as filter preferences.
 Subtitle results link directly to the matching YouTube timestamp, and video
-detail pages load transcript cues only when requested. The plugin owns and
-serves its `browser.css` and `browser.js` assets. Its FTS snippets carry exact
+detail pages load transcript cues only when requested. A batch entity-card
+extension places subtitle availability beside native video status on every card
+surface; a separate structured search-presentation extension supplies only the
+matched transcript label and snippet. The plugin owns and serves its
+`browser.css` and `browser.js` assets. Its FTS snippets carry exact
 `<mark>` delimiters, which the generic YT Library
 `host.ui.searchHighlight.snippetHtml` API safely renders and styles alongside
 native title and description matches.
