@@ -331,11 +331,43 @@ class YTSubtitlesPlugin:
             or status.get("integrationContractVersion") != INTEGRATION_CONTRACT_VERSION
         ):
             state = "incompatible"
-        return {
+        plugin_status = {
             "state": state,
             "capabilities": sorted(self.capabilities),
             "database": status,
         }
+        if state == "ready":
+            plugin_status["adminMetrics"] = [
+                {
+                    "id": "subtitled-videos",
+                    "label": "Subtitled videos",
+                    "value": int(status["mediaCount"]),
+                    "format": "integer",
+                    "description": "Videos with at least one stored subtitle track.",
+                },
+                {
+                    "id": "subtitle-tracks",
+                    "label": "Subtitle tracks",
+                    "value": int(status["trackCount"]),
+                    "format": "integer",
+                    "description": "Distinct stored language and source track identities.",
+                },
+                {
+                    "id": "search-segments",
+                    "label": "Search segments",
+                    "value": int(status["segmentCount"]),
+                    "format": "integer",
+                    "description": "Bounded transcript segments indexed for full-text search.",
+                },
+                {
+                    "id": "database-size",
+                    "label": "Database size",
+                    "value": int(status["databaseBytes"]),
+                    "format": "bytes",
+                    "description": "Current on-disk size of the YT Subtitles database file.",
+                },
+            ]
+        return plugin_status
 
     def filter_videos(self, query: str) -> dict[str, frozenset[str]]:
         status = self.status()

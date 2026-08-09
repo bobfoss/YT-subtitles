@@ -39,7 +39,37 @@ class PluginTests(unittest.TestCase):
 
             plugin.start(FakeContext(root, config))
 
-            self.assertEqual(plugin.status()["state"], "ready")
+            plugin_status = plugin.status()
+            self.assertEqual(plugin_status["state"], "ready")
+            metrics = {
+                metric["id"]: metric for metric in plugin_status["adminMetrics"]
+            }
+            self.assertEqual(
+                list(metrics),
+                [
+                    "subtitled-videos",
+                    "subtitle-tracks",
+                    "search-segments",
+                    "database-size",
+                ],
+            )
+            self.assertEqual(
+                metrics["subtitled-videos"]["value"],
+                plugin_status["database"]["mediaCount"],
+            )
+            self.assertEqual(
+                metrics["subtitle-tracks"]["value"],
+                plugin_status["database"]["trackCount"],
+            )
+            self.assertEqual(
+                metrics["search-segments"]["value"],
+                plugin_status["database"]["segmentCount"],
+            )
+            self.assertEqual(metrics["database-size"]["format"], "bytes")
+            self.assertEqual(
+                metrics["database-size"]["value"],
+                plugin_status["database"]["databaseBytes"],
+            )
             self.assertEqual(
                 plugin.browser_assets,
                 (
@@ -48,7 +78,7 @@ class PluginTests(unittest.TestCase):
                 ),
             )
             self.assertEqual(
-                plugin.status()["capabilities"],
+                plugin_status["capabilities"],
                 [
                     "subtitle_search",
                     "video_projections",
