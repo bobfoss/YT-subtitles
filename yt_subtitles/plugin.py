@@ -409,7 +409,7 @@ class YTSubtitlesPlugin:
                     1,
                     {
                         "id": "subtitled-channels",
-                        "label": "Channels with subtitles",
+                        "label": "Unique channels",
                         "value": channel_count,
                         "format": "integer",
                         "description": (

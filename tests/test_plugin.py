@@ -110,6 +110,10 @@ class PluginTests(unittest.TestCase):
                 1,
             )
             self.assertEqual(
+                metrics["subtitled-channels"]["label"],
+                "Unique channels",
+            )
+            self.assertEqual(
                 metrics["subtitle-tracks"]["value"],
                 plugin_status["database"]["trackCount"],
             )
