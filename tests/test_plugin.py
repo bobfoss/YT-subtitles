@@ -18,13 +18,58 @@ class FakeContext:
     def __init__(self, root: Path, config_path: Path) -> None:
         self.root = root
         self.plugin_config = {"config": str(config_path)}
+        self.video_channels: dict[str, str] = {}
+        self.library_video_lookup_count = 0
 
     def resolve_path(self, value: str) -> Path:
         path = Path(value)
         return path if path.is_absolute() else self.root / path
 
+    def library_videos(self, video_ids):
+        self.library_video_lookup_count += 1
+        return tuple(
+            {
+                "video_id": video_id,
+                "channel_id": self.video_channels.get(video_id, ""),
+            }
+            for video_id in video_ids
+        )
+
 
 class PluginTests(unittest.TestCase):
+    def test_channel_metric_counts_unique_known_library_channels_and_caches(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            database = root / "subtitles.sqlite3"
+            config = root / "yt_subtitles.config.json"
+            config.write_text(json.dumps({"database": str(database)}), encoding="utf-8")
+            initialize_database(database)
+            context = FakeContext(root, config)
+            context.video_channels = {
+                "abcdefghijk": "UCshared",
+                "lmnopqrstuv": "UCshared",
+                "zyxwvutsrqp": "UCother",
+            }
+            plugin = create_plugin()
+            plugin.start(context)
+
+            with patch(
+                "yt_subtitles.plugin.list_video_projections",
+                return_value={
+                    "abcdefghijk": {},
+                    "lmnopqrstuv": {},
+                    "zyxwvutsrqp": {},
+                    "missingmeta": {},
+                },
+            ):
+                first = plugin.status()
+                second = plugin.status()
+
+            metrics = {metric["id"]: metric for metric in first["adminMetrics"]}
+            self.assertEqual(metrics["subtitled-channels"]["value"], 2)
+            self.assertEqual(second["adminMetrics"], first["adminMetrics"])
+            self.assertEqual(context.library_video_lookup_count, 1)
+
     def test_plugin_reports_status_and_serves_namespaced_read_routes(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -36,8 +81,10 @@ class PluginTests(unittest.TestCase):
             subtitle.write_bytes(TTML)
             import_subtitle_file(database, subtitle)
             plugin = create_plugin()
+            context = FakeContext(root, config)
+            context.video_channels["LdkPZ8nZBEY"] = "UCexample"
 
-            plugin.start(FakeContext(root, config))
+            plugin.start(context)
 
             plugin_status = plugin.status()
             self.assertEqual(plugin_status["state"], "ready")
@@ -48,6 +95,7 @@ class PluginTests(unittest.TestCase):
                 list(metrics),
                 [
                     "subtitled-videos",
+                    "subtitled-channels",
                     "subtitle-tracks",
                     "search-segments",
                     "database-size",
@@ -56,6 +104,10 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(
                 metrics["subtitled-videos"]["value"],
                 plugin_status["database"]["mediaCount"],
+            )
+            self.assertEqual(
+                metrics["subtitled-channels"]["value"],
+                1,
             )
             self.assertEqual(
                 metrics["subtitle-tracks"]["value"],

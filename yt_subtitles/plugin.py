@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import urllib.parse
 from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
@@ -98,6 +99,7 @@ class YTSubtitlesPlugin:
     plugin_name = "YT Subtitles"
     plugin_version = __version__
     plugin_api_version = 2
+    required_host_features = frozenset({"library_video_lookup_v1"})
     capabilities = frozenset(
         {
             "subtitle_search",
@@ -116,6 +118,10 @@ class YTSubtitlesPlugin:
     def __init__(self) -> None:
         self._database_path: Path | None = None
         self._config: dict[str, Any] = {}
+        self._host_context: Any | None = None
+        self._channel_metric_catalog_revision = ""
+        self._channel_metric_refreshed_at = 0.0
+        self._channel_metric_value: int | None = None
         self._filter_revision = ""
         self._filter_video_ids: frozenset[str] = frozenset()
         self._video_projections: dict[str, dict[str, str]] = {}
@@ -126,6 +132,34 @@ class YTSubtitlesPlugin:
         own_config = load_config(own_config_path)
         self._config = own_config
         self._database_path = config_path(own_config, "database")
+        self._host_context = context
+
+    def _subtitled_channel_count(self, catalog_revision: str) -> int | None:
+        if self._database_path is None or self._host_context is None:
+            return None
+        now = time.monotonic()
+        if (
+            self._channel_metric_value is not None
+            and catalog_revision == self._channel_metric_catalog_revision
+            and now - self._channel_metric_refreshed_at < 300
+        ):
+            return self._channel_metric_value
+        try:
+            video_ids = list_video_projections(self._database_path)
+            library_videos = self._host_context.library_videos(video_ids)
+            value = len(
+                {
+                    str(video.get("channel_id") or "").strip()
+                    for video in library_videos
+                    if str(video.get("channel_id") or "").strip()
+                }
+            )
+        except Exception:
+            return self._channel_metric_value
+        self._channel_metric_catalog_revision = catalog_revision
+        self._channel_metric_refreshed_at = now
+        self._channel_metric_value = value
+        return value
 
     def worker_processes(self) -> tuple[dict[str, Any], ...]:
         try:
@@ -337,7 +371,7 @@ class YTSubtitlesPlugin:
             "database": status,
         }
         if state == "ready":
-            plugin_status["adminMetrics"] = [
+            admin_metrics = [
                 {
                     "id": "subtitled-videos",
                     "label": "Subtitled videos",
@@ -367,6 +401,24 @@ class YTSubtitlesPlugin:
                     "description": "Current on-disk size of the YT Subtitles database file.",
                 },
             ]
+            channel_count = self._subtitled_channel_count(
+                str(status.get("statsUpdatedAt") or "")
+            )
+            if channel_count is not None:
+                admin_metrics.insert(
+                    1,
+                    {
+                        "id": "subtitled-channels",
+                        "label": "Channels with subtitles",
+                        "value": channel_count,
+                        "format": "integer",
+                        "description": (
+                            "Distinct known YT Library channels among videos with "
+                            "stored subtitles."
+                        ),
+                    },
+                )
+            plugin_status["adminMetrics"] = admin_metrics
         return plugin_status
 
     def filter_videos(self, query: str) -> dict[str, frozenset[str]]:
@@ -546,6 +598,10 @@ class YTSubtitlesPlugin:
     def shutdown(self) -> None:
         self._database_path = None
         self._config = {}
+        self._host_context = None
+        self._channel_metric_catalog_revision = ""
+        self._channel_metric_refreshed_at = 0.0
+        self._channel_metric_value = None
         self._filter_revision = ""
         self._filter_video_ids = frozenset()
         self._video_projections = {}

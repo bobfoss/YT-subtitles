@@ -102,9 +102,10 @@ The subtitle files and catalog remain wholly owned by YT Subtitles. Recent
 until `acquisition_stale_days` elapses. Set `worker_max_in_flight` to bound this
 plugin's own concurrency. `hook_library_update` is false by default; enabling
 it adds the same planning step to YT Library's Update process. Advanced Admin
-also reports subtitled-video coverage, stored track count, full-text search
-segment count, and the subtitle database's current on-disk size through YTL's
-generic plugin-metrics contract.
+also reports subtitled-video coverage, the number of distinct known YT Library
+channels among those videos, stored track count, full-text search segment count,
+and the subtitle database's current on-disk size through YTL's generic
+plugin-metrics contract.
 
 The fetch process always subscribes to YT Library's targeted `video_scan` and
 `clip_scan` lifecycle hooks. Entering an individual video ID or URL in Admin's
