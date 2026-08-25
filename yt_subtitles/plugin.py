@@ -24,6 +24,7 @@ from .queries import (
     list_video_search_matches,
     list_video_tracks,
     load_track_cues,
+    search_track_segments,
     search_subtitle_video_ids,
     search_subtitles,
     subtitle_catalog_revision,
@@ -542,6 +543,33 @@ class YTSubtitlesPlugin:
             except (TypeError, ValueError) as exc:
                 return 400, {"error": str(exc)}
         path_parts = path.split("/")
+        if (
+            len(path_parts) == 5
+            and path_parts[0] == "videos"
+            and path_parts[2] == "tracks"
+            and path_parts[4] == "search"
+        ):
+            video_id = urllib.parse.unquote(path_parts[1])
+            try:
+                track_id = int(path_parts[3])
+                limit = int((query.get("limit") or ["100"])[0] or 100)
+                offset = int((query.get("offset") or ["0"])[0] or 0)
+                start_value = (query.get("start_ms") or [None])[0]
+                end_value = (query.get("end_ms") or [None])[0]
+                return 200, search_track_segments(
+                    self._database_path,
+                    video_id,
+                    track_id,
+                    (query.get("q") or [""])[0],
+                    limit=limit,
+                    offset=offset,
+                    start_ms=None if start_value in (None, "") else int(start_value),
+                    end_ms=None if end_value in (None, "") else int(end_value),
+                )
+            except KeyError as exc:
+                return 404, {"error": str(exc.args[0])}
+            except ValueError as exc:
+                return 400, {"error": str(exc)}
         if (
             len(path_parts) == 5
             and path_parts[0] == "videos"

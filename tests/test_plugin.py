@@ -178,6 +178,42 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(bounded_cues["endMs"], 3200)
             self.assertEqual(bounded_cues["cues"][0]["startMs"], 1500)
             self.assertEqual(bounded_cues["cues"][1]["endMs"], 3200)
+            status, track_matches = plugin.handle_api(
+                "GET",
+                f"videos/LdkPZ8nZBEY/tracks/{track_id}/search",
+                {"q": ["resistance history"], "limit": ["1"], "offset": ["0"]},
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(track_matches["total"], 1)
+            self.assertEqual(track_matches["limit"], 1)
+            self.assertIn("<mark>Resistance</mark>", track_matches["matches"][0]["snippet"])
+            status, bounded_track_matches = plugin.handle_api(
+                "GET",
+                f"videos/LdkPZ8nZBEY/tracks/{track_id}/search",
+                {
+                    "q": ["searchable"],
+                    "start_ms": ["3600"],
+                    "end_ms": ["5000"],
+                },
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(bounded_track_matches["total"], 1)
+            self.assertEqual(bounded_track_matches["matches"][0]["startMs"], 3600)
+            self.assertIn(
+                "<mark>searchable</mark>",
+                bounded_track_matches["matches"][0]["snippet"],
+            )
+            status, excluded_track_matches = plugin.handle_api(
+                "GET",
+                f"videos/LdkPZ8nZBEY/tracks/{track_id}/search",
+                {
+                    "q": ["resistance"],
+                    "start_ms": ["3600"],
+                    "end_ms": ["5000"],
+                },
+            )
+            self.assertEqual(status, 200)
+            self.assertEqual(excluded_track_matches["total"], 0)
             status, results = plugin.handle_api("GET", "search", {"q": ["resistance"]})
             self.assertEqual(status, 200)
             self.assertEqual(results["total"], 1)
@@ -290,7 +326,12 @@ class PluginTests(unittest.TestCase):
             self.assertIn(b"No videos with subtitles.", browser_script)
             self.assertIn(b"data-subtitle-toggle", browser_script)
             self.assertIn(b"Hide transcript", browser_script)
-            self.assertIn(b"data-subtitle-more", browser_script)
+            self.assertNotIn(b"data-subtitle-more", browser_script)
+            self.assertIn(b"data-subtitle-scroll", browser_script)
+            self.assertIn(b"data-subtitle-search-input", browser_script)
+            self.assertIn(b"data-subtitle-search-clear", browser_script)
+            self.assertIn(b"CUE_SCROLL_THRESHOLD", browser_script)
+            self.assertIn(b"'search' : 'cues'", browser_script)
             self.assertIn(b"clipDetail: {", browser_script)
             self.assertIn(b"render: renderClipPanel", browser_script)
             self.assertIn(b"params.start_ms = panel.dataset.subtitleStartMs", browser_script)
@@ -303,6 +344,10 @@ class PluginTests(unittest.TestCase):
             self.assertIn(b".subtitle-toggle-chevron", browser_styles)
             self.assertIn(b"rotate(90deg)", browser_styles)
             self.assertIn(b".subtitle-availability", browser_styles)
+            self.assertIn(b".subtitle-cue-scroll", browser_styles)
+            self.assertIn(b"overflow: auto", browser_styles)
+            self.assertIn(b".subtitle-transcript-search", browser_styles)
+            self.assertNotIn(b".subtitle-load-more", browser_styles)
             self.assertNotIn(b".subtitle-availability-host", browser_styles)
 
     def test_fetch_worker_plans_missing_videos_and_runs_acquisition(self) -> None:

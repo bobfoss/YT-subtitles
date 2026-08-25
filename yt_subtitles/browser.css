@@ -14,16 +14,22 @@
 .subtitle-transcript-toggle { display: inline-flex; align-items: center; gap: 7px; }
 .subtitle-toggle-chevron { width: 16px; height: 16px; flex: 0 0 auto; transition: transform 160ms ease; }
 .subtitle-transcript-toggle[aria-expanded="true"] .subtitle-toggle-chevron { transform: rotate(90deg); }
+.subtitle-transcript-search { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.subtitle-transcript-search input { min-width: 180px; max-width: 420px; flex: 1 1 320px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 7px 9px; font: inherit; }
+.subtitle-transcript-search button { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 7px 10px; font: inherit; cursor: pointer; }
+.subtitle-transcript-search button:hover:not(:disabled) { background: var(--accent-soft); }
 .subtitle-cue-status { min-height: 18px; margin-top: 8px; color: var(--muted); font-size: 12px; }
-.subtitle-cues { display: grid; margin-top: 4px; }
+.subtitle-cue-scroll { height: clamp(260px, 52vh, 560px); min-height: 180px; overflow: auto; resize: vertical; scrollbar-gutter: stable; border: 1px solid var(--line); border-radius: 6px; padding: 0 10px 8px; }
+.subtitle-cues { display: grid; }
 .subtitle-cue { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 1.45; }
+.subtitle-cue:first-child { border-top: 0; }
 .subtitle-cue-time { color: var(--muted); font-variant-numeric: tabular-nums; text-decoration: none; }
 .subtitle-cue-time:hover { color: var(--ink); text-decoration: underline; }
-.subtitle-load-more { margin-top: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 6px 9px; font: inherit; cursor: pointer; }
-.subtitle-load-more:hover:not(:disabled) { background: var(--accent-soft); }
-.subtitle-load-more:disabled { opacity: .5; cursor: default; }
+.subtitle-cue-loading { padding: 10px 0 2px; color: var(--muted); font-size: 12px; text-align: center; }
 
 @media (max-width: 760px) {
   .subtitle-panel-heading { display: grid; }
   .subtitle-panel-controls { justify-content: flex-start; }
+  .subtitle-transcript-search { align-items: stretch; flex-wrap: wrap; }
+  .subtitle-transcript-search input { max-width: none; flex-basis: 100%; }
 }

@@ -557,6 +557,165 @@ def load_track_cues(
     }
 
 
+def search_track_segments(
+    db_path: Path | str,
+    video_id: str,
+    track_id: int,
+    query: str,
+    *,
+    limit: int = 100,
+    offset: int = 0,
+    start_ms: int | None = None,
+    end_ms: int | None = None,
+) -> dict[str, Any]:
+    limit = max(1, min(int(limit), MAX_CUE_PAGE_SIZE))
+    offset = max(0, int(offset))
+    query = query.strip()
+    match_query = _fts_query(query)
+    if (start_ms is None) != (end_ms is None):
+        raise ValueError("Both start_ms and end_ms are required for bounded search")
+    if start_ms is not None and end_ms is not None:
+        start_ms = max(0, int(start_ms))
+        end_ms = int(end_ms)
+        if end_ms <= start_ms:
+            raise ValueError("Search end must be after its start")
+
+    conn = connect(db_path, read_only=True)
+    try:
+        track = conn.execute(
+            """
+            SELECT t.track_id,
+                   t.source_track_key,
+                   t.language_tag,
+                   t.language_name,
+                   t.track_kind,
+                   t.is_original,
+                   r.captured_at,
+                   r.content_sha256
+            FROM subtitle_tracks t
+            JOIN subtitle_revisions r ON r.revision_id = t.current_revision_id
+            WHERE t.service = 'youtube' AND t.media_id = ? AND t.track_id = ?
+            """,
+            (video_id, track_id),
+        ).fetchone()
+        if track is None:
+            raise KeyError(f"Subtitle track not found for video {video_id}: {track_id}")
+
+        bounds_sql = ""
+        bounds_params: tuple[int, int] = ()
+        page_sql = " LIMIT ? OFFSET ?"
+        page_params: tuple[int, int] = (limit, offset)
+        total = 0
+        if start_ms is not None and end_ms is not None:
+            bounds_sql = " AND s.start_ms < ? AND s.end_ms > ?"
+            bounds_params = (end_ms, start_ms)
+            page_sql = ""
+            page_params = ()
+        else:
+            total = int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*)
+                    FROM subtitle_search_fts
+                    JOIN subtitle_search_segments s
+                      ON s.segment_id = subtitle_search_fts.rowid
+                    WHERE subtitle_search_fts MATCH ?
+                      AND s.content_sha256 = ?
+                    """,
+                    (match_query, str(track["content_sha256"])),
+                ).fetchone()[0]
+            )
+        rows = conn.execute(
+            f"""
+            SELECT s.segment_id,
+                   s.start_ms,
+                   s.end_ms,
+                   snippet(
+                     subtitle_search_fts,
+                     0,
+                     '<mark>',
+                     '</mark>',
+                     '…',
+                     36
+                   ) AS snippet
+            FROM subtitle_search_fts
+            JOIN subtitle_search_segments s
+              ON s.segment_id = subtitle_search_fts.rowid
+            WHERE subtitle_search_fts MATCH ?
+              AND s.content_sha256 = ?
+              {bounds_sql}
+            ORDER BY s.start_ms, s.segment_id
+            {page_sql}
+            """,
+            (
+                match_query,
+                str(track["content_sha256"]),
+                *bounds_params,
+                *page_params,
+            ),
+        ).fetchall()
+    finally:
+        conn.close()
+
+    matches = [
+        {
+            "startMs": int(row["start_ms"]),
+            "endMs": int(row["end_ms"]),
+            "snippet": str(row["snippet"]),
+        }
+        for row in rows
+    ]
+    if start_ms is not None and end_ms is not None and matches:
+        payload = load_payload_cues(db_path, str(track["content_sha256"]))
+        query_tokens = {token.casefold() for token in SEARCH_TOKEN.findall(query)}
+        bounded_matches: list[dict[str, Any]] = []
+        for match in matches:
+            match_start = max(start_ms, int(match["startMs"]))
+            match_end = min(end_ms, int(match["endMs"]))
+            bounded_cues = [
+                cue
+                for cue in payload["cues"]
+                if int(cue["startMs"]) < match_end
+                and int(cue["endMs"]) > match_start
+            ]
+            bounded_text = " ".join(str(cue["text"]) for cue in bounded_cues).strip()
+            bounded_tokens = {
+                token.casefold() for token in SEARCH_TOKEN.findall(bounded_text)
+            }
+            if not bounded_text or not query_tokens.issubset(bounded_tokens):
+                continue
+            bounded_matches.append(
+                {
+                    "startMs": max(start_ms, int(bounded_cues[0]["startMs"])),
+                    "endMs": min(end_ms, int(bounded_cues[-1]["endMs"])),
+                    "snippet": _highlight_bounded_text(bounded_text, query),
+                }
+            )
+        matches = bounded_matches
+
+    if start_ms is not None and end_ms is not None:
+        total = len(matches)
+        matches = matches[offset : offset + limit]
+    return {
+        "videoId": video_id,
+        "trackId": int(track["track_id"]),
+        "sourceTrackKey": str(track["source_track_key"]),
+        "languageTag": str(track["language_tag"]),
+        "languageName": str(track["language_name"]),
+        "trackKind": str(track["track_kind"]),
+        "isOriginal": bool(track["is_original"]),
+        "capturedAt": str(track["captured_at"]),
+        "contentSha256": str(track["content_sha256"]),
+        "query": query,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "startMs": start_ms,
+        "endMs": end_ms,
+        "matches": matches,
+    }
+
+
 def search_subtitles(
     db_path: Path | str,
     query: str,
