@@ -23,7 +23,25 @@ def _fts_query(value: str) -> str:
     tokens = SEARCH_TOKEN.findall(value)
     if not tokens:
         raise ValueError("Search query must contain at least one word or number")
-    return " AND ".join(f'"{token.replace(chr(34), chr(34) * 2)}"' for token in tokens)
+    return " AND ".join(
+        f'"{token.replace(chr(34), chr(34) * 2)}"*' for token in tokens
+    )
+
+
+def _query_prefixes(value: str) -> tuple[str, ...]:
+    return tuple(
+        dict.fromkeys(token.casefold() for token in SEARCH_TOKEN.findall(value))
+    )
+
+
+def _text_matches_prefixes(text: str, prefixes: tuple[str, ...]) -> bool:
+    text_tokens = tuple(
+        token.casefold() for token in SEARCH_TOKEN.findall(text)
+    )
+    return bool(text_tokens) and all(
+        any(token.startswith(prefix) for token in text_tokens)
+        for prefix in prefixes
+    )
 
 
 def list_video_projections(db_path: Path | str) -> dict[str, dict[str, str]]:
@@ -286,14 +304,15 @@ def list_video_search_matches(
 
 
 def _highlight_bounded_text(text: str, query: str) -> str:
-    tokens = list(dict.fromkeys(SEARCH_TOKEN.findall(query)))
-    if not tokens:
+    prefixes = _query_prefixes(query)
+    if not prefixes:
         return text
     matches = list(
-        re.finditer(
-            "|".join(re.escape(token) for token in sorted(tokens, key=len, reverse=True)),
-            text,
-            flags=re.IGNORECASE,
+        match
+        for match in SEARCH_TOKEN.finditer(text)
+        if any(
+            match.group(0).casefold().startswith(prefix)
+            for prefix in prefixes
         )
     )
     if not matches:
@@ -309,12 +328,16 @@ def _highlight_bounded_text(text: str, query: str) -> str:
         boundary = text.rfind(" ", first.end(), end)
         if boundary > first.end():
             end = boundary
-    excerpt = text[start:end]
-    pattern = re.compile(
-        "|".join(re.escape(token) for token in sorted(tokens, key=len, reverse=True)),
-        flags=re.IGNORECASE,
-    )
-    highlighted = pattern.sub(lambda match: f"<mark>{match.group(0)}</mark>", excerpt)
+    parts: list[str] = []
+    cursor = start
+    for match in matches:
+        if match.end() <= start or match.start() >= end:
+            continue
+        parts.append(text[cursor : match.start()])
+        parts.append(f"<mark>{match.group(0)}</mark>")
+        cursor = match.end()
+    parts.append(text[cursor:end])
+    highlighted = "".join(parts)
     return f"{'…' if start else ''}{highlighted}{'…' if end < len(text) else ''}"
 
 
@@ -406,7 +429,7 @@ def list_clip_search_matches(
     for row in rows:
         rows_by_source.setdefault(str(row["video_id"]), []).append(dict(row))
     payload_cache: dict[str, dict[str, Any]] = {}
-    query_tokens = {token.casefold() for token in SEARCH_TOKEN.findall(query)}
+    query_prefixes = _query_prefixes(query)
     hits: list[dict[str, Any]] = []
     for clip in ordered_clips:
         for row in rows_by_source.get(clip["source_video_id"], []):
@@ -422,10 +445,7 @@ def list_clip_search_matches(
                 and int(cue["endMs"]) > clip["start_ms"]
             ]
             bounded_text = " ".join(str(cue["text"]) for cue in bounded_cues).strip()
-            bounded_tokens = {
-                token.casefold() for token in SEARCH_TOKEN.findall(bounded_text)
-            }
-            if not bounded_text or not query_tokens.issubset(bounded_tokens):
+            if not _text_matches_prefixes(bounded_text, query_prefixes):
                 continue
             hit = {
                 "clip_id": clip["clip_id"],
@@ -667,7 +687,7 @@ def search_track_segments(
     ]
     if start_ms is not None and end_ms is not None and matches:
         payload = load_payload_cues(db_path, str(track["content_sha256"]))
-        query_tokens = {token.casefold() for token in SEARCH_TOKEN.findall(query)}
+        query_prefixes = _query_prefixes(query)
         bounded_matches: list[dict[str, Any]] = []
         for match in matches:
             match_start = max(start_ms, int(match["startMs"]))
@@ -679,10 +699,7 @@ def search_track_segments(
                 and int(cue["endMs"]) > match_start
             ]
             bounded_text = " ".join(str(cue["text"]) for cue in bounded_cues).strip()
-            bounded_tokens = {
-                token.casefold() for token in SEARCH_TOKEN.findall(bounded_text)
-            }
-            if not bounded_text or not query_tokens.issubset(bounded_tokens):
+            if not _text_matches_prefixes(bounded_text, query_prefixes):
                 continue
             bounded_matches.append(
                 {

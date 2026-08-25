@@ -22,7 +22,8 @@ selections belong to the active search and are not saved as filter preferences.
 Subtitle results link directly to the matching YouTube timestamp. Video and
 clip detail pages place transcripts in a bounded scroll viewport, fetch cue
 pages only as the viewer approaches the end of the loaded window, and search
-the complete selected track through the plugin API. A batch entity-card
+the complete selected track through the plugin API. Search terms use indexed
+prefix matching, so `burn` also matches `burning`. A batch entity-card
 extension places subtitle availability beside native video status on every card
 surface; a separate structured search-presentation extension supplies only the
 matched transcript label and snippet. The plugin owns and serves its

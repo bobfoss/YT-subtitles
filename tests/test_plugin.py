@@ -181,7 +181,7 @@ class PluginTests(unittest.TestCase):
             status, track_matches = plugin.handle_api(
                 "GET",
                 f"videos/LdkPZ8nZBEY/tracks/{track_id}/search",
-                {"q": ["resistance history"], "limit": ["1"], "offset": ["0"]},
+                {"q": ["resist history"], "limit": ["1"], "offset": ["0"]},
             )
             self.assertEqual(status, 200)
             self.assertEqual(track_matches["total"], 1)
@@ -191,7 +191,7 @@ class PluginTests(unittest.TestCase):
                 "GET",
                 f"videos/LdkPZ8nZBEY/tracks/{track_id}/search",
                 {
-                    "q": ["searchable"],
+                    "q": ["search"],
                     "start_ms": ["3600"],
                     "end_ms": ["5000"],
                 },
@@ -249,7 +249,7 @@ class PluginTests(unittest.TestCase):
                     "end_ms": 6_000,
                 },
             ]
-            clip_filter = plugin.filter_clips("resistance", clips)
+            clip_filter = plugin.filter_clips("resist", clips)
             self.assertEqual(
                 clip_filter["clip_ids"],
                 frozenset({"UgkxInside", "UgkxOutside"}),
@@ -262,7 +262,7 @@ class PluginTests(unittest.TestCase):
                 "GET",
                 "clip-matches",
                 {
-                    "q": ["resistance"],
+                    "q": ["resist"],
                     "clip": [
                         "UgkxInside|LdkPZ8nZBEY|1000|2500",
                         "UgkxOutside|LdkPZ8nZBEY|4000|6000",
