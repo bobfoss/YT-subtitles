@@ -31,6 +31,23 @@ from .queries import (
 )
 
 
+RECENT_VIDEO_WINDOW = timedelta(days=7)
+RECENT_NO_TRACK_RETRY = timedelta(days=1)
+
+
+def _utc_datetime(value: Any) -> datetime | None:
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
 def _targeted_video_ids(params: dict[str, Any]) -> tuple[str, ...] | None:
     targeted = False
     requested: list[str] = []
@@ -213,15 +230,28 @@ class YTSubtitlesPlugin:
             )
         except (TypeError, ValueError):
             stale_days = 30
-        cutoff = datetime.now(timezone.utc) - timedelta(days=stale_days)
+        now = datetime.now(timezone.utc)
+        default_cutoff = now - timedelta(days=stale_days)
         requested_video_ids = _targeted_video_ids(params)
         requested_clip_ids = _targeted_clip_ids(params)
+        manual = params.get("manual") is True
         if requested_video_ids is not None and requested_clip_ids is not None:
             raise ValueError("Target either video IDs or clip IDs, not both")
 
+        library_videos = list(context.library_videos())
+        video_upload_dates = {
+            video_id: upload_date
+            for video in library_videos
+            if (video_id := str(video.get("video_id") or "").strip())
+            and (upload_date := _utc_datetime(video.get("upload_date"))) is not None
+        }
+
         def recently_checked_without_track(video_id: str) -> bool:
+            if manual:
+                return False
             outcome = latest_outcomes.get(video_id) or {}
-            if str(outcome.get("outcome") or "") not in {
+            outcome_name = str(outcome.get("outcome") or "")
+            if outcome_name not in {
                 "no_track",
                 "unavailable",
                 "permanent_failure",
@@ -230,15 +260,19 @@ class YTSubtitlesPlugin:
             finished_at = str(outcome.get("finished_at") or "")
             if not finished_at:
                 return False
-            try:
-                checked_at = datetime.fromisoformat(
-                    finished_at.replace("Z", "+00:00")
-                ).astimezone(timezone.utc)
-            except ValueError:
+            checked_at = _utc_datetime(finished_at)
+            if checked_at is None:
                 return False
+            cutoff = default_cutoff
+            upload_date = video_upload_dates.get(video_id)
+            if (
+                outcome_name == "no_track"
+                and upload_date is not None
+                and now - upload_date <= RECENT_VIDEO_WINDOW
+            ):
+                cutoff = max(default_cutoff, now - RECENT_NO_TRACK_RETRY)
             return checked_at >= cutoff
 
-        library_videos = context.library_videos()
         if requested_clip_ids is not None:
             requested_set = frozenset(requested_clip_ids)
             clip_sources = {

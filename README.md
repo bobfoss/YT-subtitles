@@ -99,12 +99,14 @@ Admin includes a **Fetch subtitles** process. It plans one persistent common-
 queue task for each library video that has no stored subtitle track, runs those
 tasks through the same yt-dlp acquisition primitive, shares YT Library's global
 YouTube in-flight limit, and writes operational runs and logs to YT Library.
-The subtitle files and catalog remain wholly owned by YT Subtitles. Recent
-`no_track`, `unavailable`, and permanent-failure outcomes are not planned again
-until `acquisition_stale_days` elapses. Set `worker_max_in_flight` to bound this
-plugin's own concurrency. `hook_library_update` is false by default; enabling
-it adds the same planning step to YT Library's Update process. Advanced Admin
-also reports subtitled-video coverage, the number of distinct known YT Library
+The subtitle files and catalog remain wholly owned by YT Subtitles. Automatic
+planning retries `no_track` after one day while a video is within seven days of
+its upload, then applies `acquisition_stale_days`; unavailable and permanent-
+failure outcomes always use `acquisition_stale_days`. Explicit manual planning
+bypasses these negative-result cooldowns. Set `worker_max_in_flight` to bound
+this plugin's own concurrency. `hook_library_update` is false by default;
+enabling it adds the same planning step to YT Library's Update process.
+Advanced Admin also reports subtitled-video coverage, the number of distinct known YT Library
 channels among those videos, stored track count, full-text search segment count,
 and the subtitle database's current on-disk size through YTL's generic
 plugin-metrics contract.

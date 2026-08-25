@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -378,7 +378,13 @@ class PluginTests(unittest.TestCase):
             planning.library_videos.return_value = [
                 {"video_id": "LdkPZ8nZBEY", "title": "Existing"},
                 {"video_id": "abcdefghijk", "title": "Missing"},
-                {"video_id": "mnopqrstuvw", "title": "Recently checked"},
+                {
+                    "video_id": "mnopqrstuvw",
+                    "title": "Recently checked",
+                    "upload_date": (
+                        datetime.now(timezone.utc) - timedelta(days=1)
+                    ).isoformat(),
+                },
             ]
             planning.latest_worker_outcomes.return_value = {
                 "mnopqrstuvw": {
@@ -457,6 +463,33 @@ class PluginTests(unittest.TestCase):
                 )
             )
             self.assertEqual(hooked_tasks, targeted_tasks[:1])
+
+            manual_tasks = list(
+                plugin.plan_worker(
+                    "fetch",
+                    planning,
+                    {
+                        "hook": "video_scan",
+                        "video_id": ["mnopqrstuvw"],
+                        "manual": True,
+                    },
+                )
+            )
+            self.assertEqual(
+                [task["video_id"] for task in manual_tasks],
+                ["mnopqrstuvw"],
+            )
+
+            planning.latest_worker_outcomes.return_value["mnopqrstuvw"][
+                "finished_at"
+            ] = (
+                datetime.now(timezone.utc) - timedelta(days=2)
+            ).isoformat(timespec="seconds").replace("+00:00", "Z")
+            recent_video_retry = list(plugin.plan_worker("fetch", planning, {}))
+            self.assertEqual(
+                [task["video_id"] for task in recent_video_retry],
+                ["abcdefghijk", "mnopqrstuvw"],
+            )
 
             planning.library_clips.return_value = [
                 {
