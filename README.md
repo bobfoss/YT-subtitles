@@ -1,5 +1,10 @@
 # YT Subtitles
 
+Licensed under the GNU General Public License, version 3 or (at your option)
+any later version (`GPL-3.0-or-later`). See [LICENSE](LICENSE). Distributed
+without any warranty; see the license for details. Third-party dependencies
+retain their own licenses.
+
 YT Subtitles is a standalone subtitle catalog and the first optional plugin for
 YT Library. It owns a separate SQLite database containing compressed canonical
 subtitle payloads, content-addressed revisions, timed search segments, and an

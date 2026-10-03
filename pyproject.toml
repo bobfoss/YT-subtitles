@@ -1,8 +1,10 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 name = "yt-subtitles"
 version = "0.13.3"
 description = "Standalone subtitle catalog and optional YT Library plugin"
