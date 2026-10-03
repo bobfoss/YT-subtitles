@@ -22,7 +22,7 @@ subtitles = "yt_subtitles.plugin:create_plugin"
 packages = ["yt_subtitles"]
 
 [tool.setuptools.package-data]
-yt_subtitles = ["browser.css", "browser.js", "schema.sql"]
+yt_subtitles = ["browser.css", "browser.js", "schema.sql", "ytl-plugin.json"]
 
 [tool.ruff]
 target-version = "py312"
