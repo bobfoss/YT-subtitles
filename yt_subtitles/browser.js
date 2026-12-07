@@ -411,6 +411,7 @@
         key: 'subtitles',
         label: 'Subtitles',
         defaultEnabled: true,
+        homeDefaultEnabled: false,
         appliesToKinds: ['videos', 'clips'],
       },
       preset: {

@@ -305,6 +305,7 @@ class PluginTests(unittest.TestCase):
             self.assertIn(b"searchField: {", browser_script)
             self.assertIn(b"key: 'subtitles'", browser_script)
             self.assertIn(b"defaultEnabled: true", browser_script)
+            self.assertIn(b"homeDefaultEnabled: false", browser_script)
             self.assertIn(b"appliesToKinds: ['videos', 'clips']", browser_script)
             self.assertIn(b"clipFacet: {", browser_script)
             self.assertIn(b"sort: 'newest'", browser_script)
