@@ -1,4 +1,21 @@
 .subtitle-hit-snippet { margin-top: 10px; color: var(--ink); font-size: 14px; line-height: 1.5; max-height: none; }
+.search-grid.layout-compact .body:has([data-subtitle-search-match]) > :is(.watch-date-line, .watched-line) {
+  display: none;
+}
+.search-grid.layout-compact .description:is([data-subtitle-search-match], :has(> [data-subtitle-search-match])) {
+  display: block;
+  margin-top: 4px;
+  max-height: none;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.35;
+}
+.search-grid.layout-compact .subtitle-cue[data-subtitle-search-match] {
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 8px;
+  padding: 0;
+  font: inherit;
+}
 .subtitle-availability { display: inline-flex; align-items: center; gap: 4px; color: inherit; font: inherit; white-space: nowrap; }
 .subtitle-availability-icon { width: 16px; height: 16px; flex: 0 0 auto; }
 .subtitle-panel { grid-column: 1 / -1; max-width: 1180px; display: block; }

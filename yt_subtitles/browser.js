@@ -120,6 +120,7 @@
     if (!match) return null;
     const summary = document.createElement('div');
     summary.className = 'description subtitle-hit-snippet';
+    summary.dataset.subtitleSearchMatch = '';
     summary.innerHTML = host.ui.searchHighlight.snippetHtml(String(match.snippet || ''));
     return { kindLabel: 'Subtitle', summary };
   }
@@ -132,6 +133,7 @@
   function renderSubtitleCard(item, host) {
     const video = item.video || { video_id: item.video_id };
     const hit = cueRow(item.video_id, { startMs: item.start_ms, snippet: item.snippet }, host, true);
+    hit.dataset.subtitleSearchMatch = '';
     return host.ui.createSearchVideoCard(video, {
       resultKind: 'Subtitle',
       externalUrl: watchUrl(item.video_id, item.start_ms),
