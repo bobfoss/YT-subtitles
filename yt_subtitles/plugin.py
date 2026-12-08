@@ -375,6 +375,8 @@ class YTSubtitlesPlugin:
             level = "warn"
         else:
             message = f"Subtitle retrieval {outcome.replace('_', ' ')} for {video_id}"
+            if outcome == "transient_failure" and target.get("failureDetail"):
+                message += f": {target['failureDetail']}"
             level = "error" if outcome != "unavailable" else "warn"
         runtime.log(level, message)
         failed = outcome not in {"found", "no_track"}

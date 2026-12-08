@@ -8,6 +8,7 @@ import tempfile
 import urllib.parse
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,19 @@ MAX_ACQUISITION_BATCH_SIZE = 500
 MAX_LANGUAGE_PATTERNS = 25
 MAX_LOG_MESSAGES = 20
 MAX_REPORTED_FILES = 100
+TRANSIENT_HTTP_ERROR = re.compile(r"\bhttp error (429|500|502|503|504)\b", re.I)
+SUBTITLE_DOWNLOAD_LANGUAGE = re.compile(
+    r"unable to download video subtitles for '([A-Za-z0-9_-]{1,35})':",
+    re.I,
+)
+TRANSIENT_NETWORK_ERRORS = (
+    (("timed out", "timeout"), "Network request timed out"),
+    (("connection reset",), "Connection reset"),
+    (("connection refused",), "Connection refused"),
+    (("temporary failure in name resolution",), "Temporary DNS resolution failure"),
+    (("proxy",), "Proxy request failed"),
+    (("temporary failure",), "Temporary network failure"),
+)
 
 
 def normalize_youtube_target(value: str) -> tuple[str, str]:
@@ -125,7 +139,7 @@ def _load_youtube_dl_class() -> type[Any]:
     return yt_dlp.YoutubeDL
 
 
-def _acquisition_failure_status(messages: Sequence[str]) -> str:
+def _acquisition_failure(messages: Sequence[str]) -> tuple[str, str]:
     value = "\n".join(messages).casefold()
     if any(
         marker in value
@@ -138,7 +152,7 @@ def _acquisition_failure_status(messages: Sequence[str]) -> str:
             "authentication",
         )
     ):
-        return "authentication_failure"
+        return "authentication_failure", ""
     if any(
         marker in value
         for marker in (
@@ -149,25 +163,29 @@ def _acquisition_failure_status(messages: Sequence[str]) -> str:
             "not available in your country",
         )
     ):
-        return "unavailable"
-    if any(
-        marker in value
-        for marker in (
-            "timed out",
-            "timeout",
-            "temporary failure",
-            "connection reset",
-            "connection refused",
-            "proxy",
-            "http error 429",
-            "http error 500",
-            "http error 502",
-            "http error 503",
-            "http error 504",
-        )
-    ):
-        return "transient_failure"
-    return "permanent_failure"
+        return "unavailable", ""
+
+    for message in reversed(messages):
+        http_error = TRANSIENT_HTTP_ERROR.search(message)
+        if http_error:
+            status = HTTPStatus(int(http_error.group(1)))
+            detail = f"HTTP {status.value}: {status.phrase}"
+        else:
+            normalized = message.casefold()
+            detail = next(
+                (
+                    label
+                    for markers, label in TRANSIENT_NETWORK_ERRORS
+                    if any(marker in normalized for marker in markers)
+                ),
+                "",
+            )
+        if detail:
+            language = SUBTITLE_DOWNLOAD_LANGUAGE.search(message)
+            if language:
+                detail = f"could not download the {language.group(1)} subtitle track ({detail})"
+            return "transient_failure", detail
+    return "permanent_failure", ""
 
 
 def _subtitle_files_from_info(
@@ -342,13 +360,15 @@ def retrieve_subtitles(
                     target_results.append(target_result)
                 except Exception as exc:
                     messages = [*logger.messages, f"{type(exc).__name__}: {exc}"]
+                    status, failure_detail = _acquisition_failure(messages)
                     target_results.append(
                         {
                             "target": original_target,
                             "videoId": expected_video_id,
                             "url": url,
                             "title": "",
-                            "status": _acquisition_failure_status(messages),
+                            "status": status,
+                            "failureDetail": failure_detail,
                             "subtitleFileCount": 0,
                             "retainedFileCount": 0,
                             "removedImportedFileCount": 0,

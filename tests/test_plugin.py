@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from yt_subtitles.acquisition import MAX_LOG_MESSAGES
 from yt_subtitles.database import initialize_database
 from yt_subtitles.importers import import_subtitle_file
 from yt_subtitles.plugin import create_plugin
@@ -37,6 +39,56 @@ class FakeContext:
 
 
 class PluginTests(unittest.TestCase):
+    def test_transient_worker_failure_reports_specific_cause_in_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            config = root / "yt_subtitles.config.json"
+            config.write_text("{}", encoding="utf-8")
+            initialize_database(root / "yt_subtitles.sqlite3")
+            plugin = create_plugin()
+            plugin.start(FakeContext(root, config))
+            runtime = Mock()
+            runtime.stop_requested.return_value = False
+
+            cases = (
+                (
+                    "Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests",
+                    "could not download the en subtitle track (HTTP 429: Too Many Requests)",
+                ),
+                ("HTTP Error 503: Service Unavailable", "HTTP 503: Service Unavailable"),
+                ("The read operation timed out", "Network request timed out"),
+                ("[Errno 104] Connection reset by peer", "Connection reset"),
+                ("[Errno 111] Connection refused", "Connection refused"),
+                ("Temporary failure in name resolution", "Temporary DNS resolution failure"),
+                ("Temporary failure while loading the player", "Temporary network failure"),
+                ("ProxyError for https://user:secret@host.invalid", "Proxy request failed"),
+            )
+            for error, detail in cases:
+                with self.subTest(detail=detail):
+                    runtime.reset_mock()
+                    downloader = Mock()
+
+                    def build_downloader(options):
+                        def extract_info(*args, **kwargs):
+                            for _ in range(MAX_LOG_MESSAGES):
+                                options["logger"].info("Player progress")
+                            raise RuntimeError(error)
+
+                        downloader.extract_info.side_effect = extract_info
+                        return nullcontext(downloader)
+
+                    with patch(
+                        "yt_subtitles.acquisition._load_youtube_dl_class",
+                        return_value=build_downloader,
+                    ):
+                        result = plugin.run_worker("fetch", {"video_id": "FHq90WNJge0"}, runtime)
+
+                    summary = f"Subtitle retrieval transient failure for FHq90WNJge0: {detail}"
+                    self.assertEqual(result["outcome"], "transient_failure")
+                    self.assertEqual(result["message"], summary)
+                    self.assertEqual(result["failed"], 1)
+                    runtime.log.assert_called_with("error", summary)
+
     def test_channel_metric_counts_unique_known_library_channels_and_caches(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
