@@ -39,6 +39,26 @@ class FakeContext:
 
 
 class PluginTests(unittest.TestCase):
+    def test_channel_search_groups_by_video_and_hydrates_only_the_page(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            database = root / "yt_subtitles.sqlite3"
+            config = root / "config.json"
+            config.write_text("{}", encoding="utf-8")
+            plugin = create_plugin()
+            plugin.start(FakeContext(root, config))
+            for video_id in ("LdkPZ8nZBEY", "abcdefghijk"):
+                path = root / f"Test [{video_id}].en.ttml"
+                path.write_bytes(TTML)
+                import_subtitle_file(database, path)
+            ids = frozenset({"abcdefghijk"})
+            descriptors = plugin.scoped_search_result_descriptors("resistance", video_ids=ids)
+            self.assertEqual([row["video_id"] for row in descriptors], ["abcdefghijk"])
+            hits = plugin.hydrate_search_results(["abcdefghijk"], "resistance")
+            self.assertEqual(set(hits), ids)
+            self.assertIn("<mark>", hits["abcdefghijk"]["snippet"])
+            self.assertIsInstance(hits["abcdefghijk"]["start_ms"], int)
+
     def test_worker_reports_rate_limit_during_extraction_even_with_a_full_log(self) -> None:
         class QueueStopped(BaseException):
             pass

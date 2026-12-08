@@ -20,6 +20,7 @@ from .config import config_path, load_config, optional_config_path, save_preferr
 from .database import INTEGRATION_CONTRACT_VERSION, SCHEMA_VERSION, database_status
 from .languages import DEFAULT_LANGUAGE, LANGUAGES, language_name, normalize_language
 from .queries import (
+    MAX_VIDEO_BATCH_SIZE,
     list_video_availability,
     list_video_ids_with_language,
     list_clip_search_matches,
@@ -495,6 +496,31 @@ class YTSubtitlesPlugin:
                 )
             plugin_status["adminMetrics"] = admin_metrics
         return plugin_status
+
+    def scoped_search_result_descriptors(self, query: str, *, video_ids: frozenset[str]) -> list[dict[str, Any]]:
+        if self._database_path is None or self._host_context is None:
+            return []
+        ids = search_subtitle_video_ids(self._database_path, query, video_ids=video_ids)
+        return [
+            {
+                "id": video["video_id"], "video_id": video["video_id"],
+                "title": video.get("title") or "",
+                "newest_at": video.get("upload_date") or "",
+                "oldest_at": video.get("upload_date") or "",
+            }
+            for video in self._host_context.library_videos(sorted(ids))
+        ]
+
+    def hydrate_search_results(self, ids: list[str], query: str) -> dict[str, dict[str, Any]]:
+        if self._database_path is None:
+            return {}
+        return {
+            hit["video_id"]: hit
+            for start in range(0, len(ids), MAX_VIDEO_BATCH_SIZE)
+            for hit in list_video_search_matches(
+                self._database_path, query, ids[start:start + MAX_VIDEO_BATCH_SIZE],
+            )["hits"]
+        }
 
     def filter_videos(self, query: str) -> dict[str, frozenset[str]]:
         status = self.status()

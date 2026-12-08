@@ -235,17 +235,21 @@ def list_subtitle_video_ids(db_path: Path | str) -> frozenset[str]:
 def search_subtitle_video_ids(
     db_path: Path | str,
     query: str,
+    *,
+    video_ids: frozenset[str] | None = None,
 ) -> frozenset[str]:
     try:
         match_query = _fts_query(query.strip())
     except ValueError:
         return frozenset()
+    scope = "AND m.media_id IN (SELECT value FROM json_each(?))" if video_ids is not None else ""
+    params = (match_query, json.dumps(sorted(video_ids))) if video_ids is not None else (match_query,)
     conn = connect(db_path, read_only=True)
     try:
         return frozenset(
             str(row[0])
             for row in conn.execute(
-                """
+                f"""
                 SELECT DISTINCT m.media_id
                 FROM subtitle_search_fts
                 JOIN subtitle_search_segments s
@@ -253,8 +257,9 @@ def search_subtitle_video_ids(
                 JOIN current_media_payloads m
                   ON m.content_sha256 = s.content_sha256
                 WHERE subtitle_search_fts MATCH ?
+                {scope}
                 """,
-                (match_query,),
+                params,
             )
         )
     finally:

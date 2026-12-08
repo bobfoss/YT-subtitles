@@ -124,6 +124,21 @@
     return { kindLabel: 'Subtitle', summary };
   }
 
+  async function prepareSubtitleCards(items, host) {
+    const videos = await host.libraryVideos(items.map(item => item.video_id));
+    for (const item of items) item.video = videos.get(item.video_id);
+  }
+
+  function renderSubtitleCard(item, host) {
+    const video = item.video || { video_id: item.video_id };
+    const hit = cueRow(item.video_id, { startMs: item.start_ms, snippet: item.snippet }, host, true);
+    return host.ui.createSearchVideoCard(video, {
+      resultKind: 'Subtitle',
+      externalUrl: watchUrl(item.video_id, item.start_ms),
+      descriptionHtml: hit.outerHTML,
+    });
+  }
+
   function distinctTranscriptTracks(tracks) {
     const seenPayloads = new Set();
     return tracks.filter(track => {
@@ -392,6 +407,9 @@
       capability: 'subtitle_search',
       catalogCount: status => Number(status?.pluginStatus?.database?.mediaCount || 0),
       label: 'Subtitles',
+      channelResults: true,
+      prepareResults: prepareSubtitleCards,
+      renderResult: renderSubtitleCard,
       resultPresentation: {
         kinds: ['video', 'clip'],
         prepare: prepareSearchResultPresentation,
