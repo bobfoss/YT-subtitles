@@ -66,8 +66,8 @@ not create or use a YTS-local `.venv`.
 
 `fetch` accepts only direct YouTube video IDs and direct video URLs; it never
 uses search fallback and it disables playlist expansion. It downloads no video
-or audio. By default it asks yt-dlp for both creator-provided and automatic
-English subtitle tracks (`en.*`) in TTML, stages them under the ignored
+or audio. By default it downloads at most one English TTML track per video:
+`en-orig` if offered, otherwise `en`. It stages downloads under the ignored
 `transcripts/` directory sharded by the first two video-ID characters, and
 immediately sends each file through the same idempotent importer used by
 `import-files`. A normal fetch removes its newly created staging files after
@@ -82,7 +82,8 @@ every returned track imports successfully; `--no-import` retains them.
 & $python -m yt_subtitles.cli fetch LdkPZ8nZBEY --cookies "..\YT Library\YT cookies.txt" --proxy socks5h://127.0.0.1:1080
 ```
 
-Repeat `--language` for multiple yt-dlp language patterns. `--output`,
+Explicit `--language` patterns override the one-track default; repeat the option
+to request multiple languages. `--output`,
 `--cookies`, and `--proxy` override `download_directory`, `youtube_cookies`,
 and `proxy` in `yt_subtitles.config.json`. The configured cookie export is
 copied to a temporary working file because yt-dlp treats its cookie file as
@@ -92,9 +93,10 @@ per-video status: `found`, `no_track`, `unavailable`,
 The package installs yt-dlp's `curl-cffi` extra so caption requests can use an
 available browser-impersonation transport when YouTube asks for one.
 
-Manual and automatic English candidates are both requested because `en` and
-`en-orig` can represent meaningfully different tracks. Fetched TTML files are
-staging artifacts: after every track imports successfully, YTS removes all
+The default considers both creator-provided and automatic tracks. It chooses
+from the video's advertised tracks before downloading: `en` can be a translation,
+so a failed `en-orig` download does not trigger a second request for `en`.
+Fetched TTML files are staging artifacts: after every track imports successfully, YTS removes all
 files created by that fetch. The database retains track identities but stores
 byte-identical text once in its content-addressed payload table. Pre-existing
 capture files, failed imports, and explicit download-only runs are never

@@ -112,8 +112,11 @@ removing the plugin prevents its assets from loading and leaves normal YT
 Library queries and presentation unchanged.
 The acquisition primitive uses yt-dlp for bounded, synchronous, direct-video
 TTML retrieval and sends successful staging files through the existing
-idempotent importer. Once all returned tracks are stored, it removes the new
-staging files. The `fetch` plugin worker plans that primitive as one task per
+idempotent importer. During the same extraction it picks at most one eligible
+English TTML track per video: `en-orig` first, `en` only if the original is not
+offered. A download error is not evidence of an absent track. Explicit CLI
+language patterns bypass this default. Once all returned tracks are stored, YTS
+removes the new staging files. The `fetch` plugin worker plans that primitive as one task per
 video in YT Library's persistent queue. YT Library owns queue state, lifecycle
 rows, recent outcomes, and logs; YT Subtitles owns the catalog and any explicit
 download-only captures, so no acquisition tables are added to the subtitle

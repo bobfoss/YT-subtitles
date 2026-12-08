@@ -27,7 +27,6 @@ YOUTUBE_HOSTS = frozenset(
         "youtu.be",
     }
 )
-DEFAULT_SUBTITLE_LANGUAGES = ("en.*",)
 MAX_ACQUISITION_BATCH_SIZE = 500
 MAX_LANGUAGE_PATTERNS = 25
 MAX_LOG_MESSAGES = 20
@@ -69,11 +68,11 @@ def normalize_youtube_target(value: str) -> tuple[str, str]:
     return video_id, f"https://www.youtube.com/watch?v={video_id}"
 
 
-def _normalized_languages(values: Sequence[str] | None) -> tuple[str, ...]:
+def _normalized_languages(values: Sequence[str]) -> tuple[str, ...]:
     languages = tuple(
         dict.fromkeys(
             value
-            for item in (values or DEFAULT_SUBTITLE_LANGUAGES)
+            for item in values
             if (value := str(item).strip())
         )
     )
@@ -134,14 +133,18 @@ class _YtdlpLogger:
         self.warning(message)
 
 
-def _load_youtube_dl_class() -> type[Any]:
+def _load_youtube_dl_class(*, prefer_original_english: bool) -> type[Any]:
     try:
-        import yt_dlp  # type: ignore
+        if prefer_original_english:
+            from .downloader import EnglishSubtitleDL
+
+            return EnglishSubtitleDL
+        from yt_dlp import YoutubeDL
     except ImportError as exc:
         raise RuntimeError(
             "yt-dlp is not installed in the YT Library virtual environment"
         ) from exc
-    return yt_dlp.YoutubeDL
+    return YoutubeDL
 
 
 def _acquisition_failure(messages: Sequence[str]) -> tuple[str, str]:
@@ -235,7 +238,7 @@ def retrieve_subtitles(
         raise ValueError(
             f"Subtitle retrieval accepts 1 to {MAX_ACQUISITION_BATCH_SIZE} targets"
         )
-    normalized_languages = _normalized_languages(languages)
+    normalized_languages = _normalized_languages(languages) if languages else None
     normalized_targets = [
         (str(target), *normalize_youtube_target(str(target))) for target in targets
     ]
@@ -249,7 +252,7 @@ def retrieve_subtitles(
         path.resolve() for path in output_path.rglob("*.ttml") if path.is_file()
     }
     logger = _YtdlpLogger(on_rate_limit)
-    YoutubeDL = _load_youtube_dl_class()
+    YoutubeDL = _load_youtube_dl_class(prefer_original_english=normalized_languages is None)
     target_results: list[dict[str, Any]] = []
     all_subtitle_files: list[Path] = []
     imported_file_count = 0
@@ -270,10 +273,11 @@ def retrieve_subtitles(
             "skip_download": True,
             "socket_timeout": 30,
             "subtitlesformat": "ttml",
-            "subtitleslangs": list(normalized_languages),
             "writeautomaticsub": include_automatic,
             "writesubtitles": include_manual,
         }
+        if normalized_languages:
+            options["subtitleslangs"] = list(normalized_languages)
         if proxy_url.strip():
             options["proxy"] = proxy_url.strip()
         with YoutubeDL(options) as ydl:

@@ -8,6 +8,9 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from yt_dlp import YoutubeDL
+from yt_dlp.utils import DownloadError
+
 from yt_subtitles.acquisition import (
     normalize_youtube_target,
     retrieve_subtitles,
@@ -141,7 +144,7 @@ class AcquisitionTests(unittest.TestCase):
             self.assertTrue(instance.options["writesubtitles"])
             self.assertTrue(instance.options["writeautomaticsub"])
             self.assertEqual(instance.options["subtitlesformat"], "ttml")
-            self.assertEqual(instance.options["subtitleslangs"], ["en.*"])
+            self.assertNotIn("subtitleslangs", instance.options)
             self.assertEqual(instance.options["proxy"], "socks5h://127.0.0.1:1080")
             self.assertTrue(all(download for _, download in instance.calls))
             self.assertEqual(result["requestedCount"], 2)
@@ -181,7 +184,7 @@ class AcquisitionTests(unittest.TestCase):
         self.assertEqual(result["errorCount"], 1)
         self.assertEqual(result["targets"][0]["status"], "authentication_failure")
 
-    def test_retrieve_removes_new_staging_files_after_database_import(self) -> None:
+    def test_explicit_multitrack_import_removes_new_staging_files(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             database = root / "subtitles.sqlite3"
@@ -194,6 +197,7 @@ class AcquisitionTests(unittest.TestCase):
                     database,
                     ["LdkPZ8nZBEY"],
                     output_directory=output,
+                    languages=["en.*"],
                 )
 
             target = result["targets"][0]
@@ -219,6 +223,61 @@ class AcquisitionTests(unittest.TestCase):
                     connection.execute("SELECT COUNT(*) FROM subtitle_payloads").fetchone()[0],
                     1,
                 )
+
+    def test_track_selection_in_real_downloader_before_any_caption_request(self) -> None:
+        def track(label, ext="ttml"):
+            return [{"ext": ext, "url": f"https://example.invalid/{label}"}]
+
+        manual = {"en": track("manual-en")}
+        auto = {"en": track("auto-en"), "en-orig": track("original")}
+        cases = (
+            ("both", manual, auto, {}, ["original"]),
+            ("only original", {}, {"en-orig": track("original")}, {}, ["original"]),
+            ("ordinary English only", {}, {"en": track("auto-en")}, {}, ["auto-en"]),
+            ("manual only", manual, auto, {"include_automatic": False}, ["manual-en"]),
+            ("automatic only", manual, auto, {"include_manual": False}, ["original"]),
+            ("no eligible language", {}, {"en-GB": track("regional")}, {}, []),
+            ("original not in TTML", manual, {"en-orig": track("original", "vtt")}, {}, ["manual-en"]),
+            ("explicit languages", manual, auto, {"languages": ["en", "en-orig"]}, ["manual-en", "original"]),
+            ("rate limited", manual, auto, {}, ["original"]),
+        )
+        for label, subtitles, automatic, options, expected in cases:
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as folder:
+                requested = []
+                def extract(ydl, url, *, download):
+                    return ydl.process_ie_result({
+                        "id": "abcdefghijk", "title": "Local fixture", "extractor": "fixture",
+                        "extractor_key": "Fixture", "webpage_url": url,
+                        "url": "https://example.invalid/video.mp4",
+                        "subtitles": subtitles, "automatic_captions": automatic,
+                    }, download=download)
+
+                def download_caption(ydl, filename, info, *, subtitle=False):
+                    self.assertTrue(subtitle)
+                    requested.append(info["url"].rsplit("/", 1)[-1])
+                    if label == "rate limited":
+                        raise DownloadError("HTTP Error 429: Too Many Requests")
+                    Path(filename).write_bytes(TTML)
+                    return True, True
+
+                with (
+                    patch.object(YoutubeDL, "extract_info", autospec=True, side_effect=extract) as extract_info,
+                    patch.object(YoutubeDL, "dl", autospec=True, side_effect=download_caption),
+                ):
+                    result = retrieve_subtitles(
+                        Path(folder) / "unused.sqlite3", ["abcdefghijk"],
+                        output_directory=folder, import_downloads=False, **options,
+                    )
+                extract_info.assert_called_once()
+                self.assertEqual(requested, expected)
+                target = result["targets"][0]
+                if label == "rate limited":
+                    self.assertEqual(target["status"], "transient_failure")
+                    self.assertIn("en-orig", target["failureDetail"])
+                    self.assertEqual(target["subtitleFileCount"], 0)
+                else:
+                    self.assertEqual(target["status"], "found" if expected else "no_track")
+                    self.assertEqual(target["subtitleFileCount"], len(expected))
 
     def test_retrieve_download_only_keeps_capture_files(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

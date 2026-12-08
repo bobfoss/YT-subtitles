@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .acquisition import DEFAULT_SUBTITLE_LANGUAGES, retrieve_subtitles
+from .acquisition import retrieve_subtitles
 from .config import (
     config_path,
     ensure_config_file,
@@ -75,7 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "yt-dlp subtitle language pattern; repeat for multiple patterns "
-            f"(default: {','.join(DEFAULT_SUBTITLE_LANGUAGES)})"
+            "(default: en-orig if available, otherwise en)"
         ),
     )
     source_group = fetch_parser.add_mutually_exclusive_group()
