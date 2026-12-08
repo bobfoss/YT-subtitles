@@ -6,7 +6,7 @@ import re
 import shutil
 import tempfile
 import urllib.parse
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from http import HTTPStatus
 from pathlib import Path
@@ -105,8 +105,9 @@ def temporary_ytdlp_cookie_file(
 
 
 class _YtdlpLogger:
-    def __init__(self) -> None:
+    def __init__(self, on_rate_limit: Callable[[], None] | None = None) -> None:
         self.messages: list[str] = []
+        self.on_rate_limit = on_rate_limit
 
     def reset(self) -> None:
         self.messages.clear()
@@ -124,9 +125,13 @@ class _YtdlpLogger:
 
     def warning(self, message: str) -> None:
         self._append(message)
+        if self.on_rate_limit is not None:
+            status = TRANSIENT_HTTP_ERROR.search(str(message))
+            if status and status.group(1) == "429":
+                self.on_rate_limit()
 
     def error(self, message: str) -> None:
-        self._append(message)
+        self.warning(message)
 
 
 def _load_youtube_dl_class() -> type[Any]:
@@ -222,6 +227,7 @@ def retrieve_subtitles(
     include_manual: bool = True,
     include_automatic: bool = True,
     import_downloads: bool = True,
+    on_rate_limit: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     if not include_manual and not include_automatic:
         raise ValueError("Manual or automatic subtitle retrieval must be enabled")
@@ -242,7 +248,7 @@ def retrieve_subtitles(
     existing_files = {
         path.resolve() for path in output_path.rglob("*.ttml") if path.is_file()
     }
-    logger = _YtdlpLogger()
+    logger = _YtdlpLogger(on_rate_limit)
     YoutubeDL = _load_youtube_dl_class()
     target_results: list[dict[str, Any]] = []
     all_subtitle_files: list[Path] = []

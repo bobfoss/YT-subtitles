@@ -6,7 +6,7 @@ import unittest
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import ANY, Mock, patch
 
 from yt_subtitles.acquisition import MAX_LOG_MESSAGES
 from yt_subtitles.database import initialize_database
@@ -39,6 +39,35 @@ class FakeContext:
 
 
 class PluginTests(unittest.TestCase):
+    def test_worker_reports_rate_limit_during_extraction_even_with_a_full_log(self) -> None:
+        class QueueStopped(BaseException):
+            pass
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            config = root / "config.json"
+            config.write_text("{}", encoding="utf-8")
+            plugin = create_plugin()
+            plugin.start(FakeContext(root, config))
+            runtime = Mock()
+            runtime.stop_requested.return_value = False
+            runtime.log.side_effect = QueueStopped
+
+            def downloader(options):
+                def extract(*args, **kwargs):
+                    logger = options["logger"]
+                    for _ in range(MAX_LOG_MESSAGES):
+                        logger.info("progress")
+                    logger.warning("Unable to download subtitles: HTTP Error 429: Too Many Requests")
+                    self.fail("yt-dlp continued after the queue stop")
+
+                return nullcontext(Mock(extract_info=extract))
+
+            with patch("yt_subtitles.acquisition._load_youtube_dl_class", return_value=downloader):
+                with self.assertRaises(QueueStopped):
+                    plugin.run_worker("fetch", {"video_id": "FHq90WNJge0"}, runtime)
+            runtime.log.assert_called_once_with("error", "YouTube returned HTTP 429 (Too Many Requests) while fetching subtitles.")
+
     def test_transient_worker_failure_reports_specific_cause_in_summary(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -591,6 +620,7 @@ class PluginTests(unittest.TestCase):
                 output_directory=root / "transcripts",
                 cookie_file=root / "cookies.txt",
                 proxy_url="socks5h://127.0.0.1:1080",
+                on_rate_limit=ANY,
             )
             runtime.log.assert_any_call("debug", "downloaded")
 

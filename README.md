@@ -105,6 +105,8 @@ Admin includes a **Fetch subtitles** process. It plans one persistent common-
 queue task for each library video that has no stored subtitle track, runs those
 tasks through the same yt-dlp acquisition primitive, shares YT Library's global
 YouTube in-flight limit, and writes operational runs and logs to YT Library.
+The worker reports an HTTP 429 warning or error from yt-dlp as soon as it
+arrives so the host can pause the queue and retain the subtitle task for retry.
 The subtitle files and catalog remain wholly owned by YT Subtitles. Automatic
 planning retries `no_track` after one day while a video is within seven days of
 its upload, then applies `acquisition_stale_days`; unavailable and permanent-

@@ -356,6 +356,7 @@ class YTSubtitlesPlugin:
             output_directory=config_path(self._config, "download_directory"),
             cookie_file=optional_config_path(self._config, "youtube_cookies"),
             proxy_url=str(self._config.get("proxy") or ""),
+            on_rate_limit=lambda: runtime.log("error", "YouTube returned HTTP 429 (Too Many Requests) while fetching subtitles."),
         )
         target = result["targets"][0]
         outcome = str(target["status"])
