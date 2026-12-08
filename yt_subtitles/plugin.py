@@ -20,6 +20,7 @@ from .config import config_path, load_config, optional_config_path, save_preferr
 from .database import INTEGRATION_CONTRACT_VERSION, SCHEMA_VERSION, database_status
 from .languages import DEFAULT_LANGUAGE, LANGUAGES, language_name, normalize_language
 from .queries import (
+    channel_search_lines,
     MAX_VIDEO_BATCH_SIZE,
     list_video_availability,
     list_video_ids_with_language,
@@ -521,6 +522,12 @@ class YTSubtitlesPlugin:
                 self._database_path, query, ids[start:start + MAX_VIDEO_BATCH_SIZE],
             )["hits"]
         }
+
+    def channel_search_lines(self, video_ids: list[str], query: str) -> dict[str, list[dict]]:
+        return channel_search_lines(self._database_path, video_ids, query) if self._database_path else {}
+
+    def channel_search_video_ids(self, query: str, *, video_ids: frozenset[str]) -> frozenset[str]:
+        return search_subtitle_video_ids(self._database_path, query, video_ids=video_ids) if self._database_path else frozenset()
 
     def filter_videos(self, query: str) -> dict[str, frozenset[str]]:
         status = self.status()

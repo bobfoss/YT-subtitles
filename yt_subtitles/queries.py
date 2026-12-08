@@ -376,6 +376,55 @@ def _highlight_bounded_text(text: str, query: str) -> str:
     return f"{'…' if start else ''}{highlighted}{'…' if end < len(text) else ''}"
 
 
+def channel_search_lines(db_path: Path, video_ids: list[str], query: str) -> dict[str, list[dict]]:
+    """Resolve indexed segment hits to the actual cues in each distinct current track."""
+    try:
+        expression = _fts_query(query)
+    except ValueError:
+        return {}
+    conn = connect(db_path, read_only=True)
+    try:
+        segments = conn.execute("""
+            SELECT m.media_id, m.content_sha256, s.start_ms,
+                   highlight(subtitle_search_fts, 0, char(1), char(2))
+            FROM subtitle_search_fts JOIN subtitle_search_segments s ON s.segment_id=subtitle_search_fts.rowid
+            JOIN current_media_payloads m USING(content_sha256)
+            WHERE subtitle_search_fts MATCH ? AND m.media_id IN (SELECT value FROM json_each(?))
+            ORDER BY m.media_id, m.content_sha256, s.segment_index
+        """, (expression, json.dumps(video_ids))).fetchall()
+    finally:
+        conn.close()
+    tracks: dict[tuple[str, str], list[tuple[int, str]]] = {}
+    for video, digest, start, marked in segments:
+        tracks.setdefault((video, digest), []).append((start, marked))
+    results: dict[str, list[dict]] = {}
+    for (video, digest), hits in tracks.items():
+        payload = load_payload_cues(db_path, digest)
+        cues = payload["cues"]
+        index = 0
+        for start_ms, marked in hits:
+            # Indexing joins normalized cue texts with single spaces. Split the
+            # FTS marks at cue boundaries, preserving its exact Unicode matching.
+            words = re.sub(r"\x01([^\x02]+)\x02", lambda m: "\x01" + m[1].replace(" ", "\x02 \x01") + "\x02", marked).split(" ")
+            while index < len(cues) and cues[index]["startMs"] != start_ms:
+                index += 1
+            position = 0
+            while position < len(words) and index < len(cues):
+                cue = cues[index]
+                end = position + cue["text"].count(" ") + 1
+                line = " ".join(words[position:end])
+                if "\x01" in line:
+                    results.setdefault(video, []).append({
+                        "target": f"{digest}:{index}", "offsetMs": cue["startMs"],
+                        "label": payload["languageTag"], "snippet": line.replace("\x01", "<mark>").replace("\x02", "</mark>"),
+                    })
+                position = end
+                index += 1
+    for rows in results.values():
+        rows.sort(key=lambda row: (row["offsetMs"], row["target"]))
+    return results
+
+
 def list_clip_search_matches(
     db_path: Path | str,
     query: str,

@@ -125,20 +125,26 @@
     return { kindLabel: 'Subtitle', summary };
   }
 
-  async function prepareSubtitleCards(items, host) {
+  async function prepareSubtitleCards(items, host, options = {}) {
+    if (options.sharedVideos) return;
     const videos = await host.libraryVideos(items.map(item => item.video_id));
     for (const item of items) item.video = videos.get(item.video_id);
   }
 
   function renderSubtitleCard(item, host) {
     const video = item.video || { video_id: item.video_id };
-    const hit = cueRow(item.video_id, { startMs: item.start_ms, snippet: item.snippet }, host, true);
-    hit.dataset.subtitleSearchMatch = '';
+    const hit = subtitleContent(item, host);
     return host.ui.createSearchVideoCard(video, {
       resultKind: 'Subtitle',
       externalUrl: watchUrl(item.video_id, item.start_ms),
       descriptionHtml: hit.outerHTML,
     });
+  }
+
+  function subtitleContent(item, host) {
+    const hit = cueRow(item.video_id, { startMs: item.start_ms, snippet: item.snippet }, host, true);
+    hit.dataset.subtitleSearchMatch = '';
+    return hit;
   }
 
   function distinctTranscriptTracks(tracks) {
@@ -242,7 +248,21 @@
       if (generation !== Number(panel.dataset.subtitleLoadGeneration || 0)) return;
       const items = searchQuery ? (payload.matches || []) : (payload.cues || []);
       if (offset === 0) cues.replaceChildren();
-      cues.append(...items.map(cue => cueRow(videoId, cue, host, Boolean(searchQuery))));
+      const renderRows = (items, start, digest) => items.map((cue, i) => {
+        const key = `${digest}:${start + i}`;
+        const line = !searchQuery && panel.matchLines?.get(key);
+        const row = cueRow(videoId, line ? {...cue, snippet: line.snippet} : cue, host, Boolean(searchQuery || line));
+        row.dataset.cueTarget = key;
+        return row;
+      });
+      cues.append(...renderRows(items, payload.offset, payload.contentSha256));
+      if (panel.dataset.subtitleAnchor) {
+        delete panel.dataset.subtitleAnchor;
+        host.ui.offerEarlierRows(cues, payload.offset, CUE_PAGE_SIZE, async (earlier, limit) => {
+          const page = await host.requestJson(`videos/${encodeURIComponent(videoId)}/tracks/${encodeURIComponent(trackId)}/cues`, {offset: earlier, limit});
+          return renderRows(page.cues, page.offset, page.contentSha256);
+        });
+      }
       const loaded = Number(payload.offset || 0) + items.length;
       const total = Number(payload.total || loaded);
       panel.dataset.subtitleNextOffset = String(loaded);
@@ -279,6 +299,7 @@
     panel.className = 'card subtitle-panel';
     panel.dataset.subtitlePanel = videoId;
     panel.dataset.subtitleTrackId = String(tracks[0].track_id);
+    panel.subtitleTracks = tracks;
     if (options.startMs !== undefined && options.endMs !== undefined) {
       panel.dataset.subtitleStartMs = String(options.startMs);
       panel.dataset.subtitleEndMs = String(options.endMs);
@@ -373,6 +394,10 @@
       const select = event.target.closest('[data-subtitle-track]');
       if (!(select instanceof HTMLSelectElement)) return;
       panel.dataset.subtitleTrackId = select.value;
+      if (panel.matchLines && !panel.dataset.subtitleQuery && panel.querySelector('[data-subtitle-toggle]').getAttribute('aria-expanded') === 'true') {
+        void revealTrackMatch(panel, host).then(row => row?.scrollIntoView({block: 'nearest'}));
+        return;
+      }
       resetCueView(panel);
       const toggle = panel.querySelector('[data-subtitle-toggle]');
       if (
@@ -383,6 +408,36 @@
       }
     });
     return panel;
+  }
+
+  async function revealTrackMatch(panel, host, exact = '') {
+    const track = panel.subtitleTracks.find(t => String(t.track_id) === panel.dataset.subtitleTrackId);
+    if (!track) return;
+    const prefix = track.content_sha256 + ':';
+    const key = exact || [...panel.matchLines.keys()].find(value => value.startsWith(prefix));
+    resetCueView(panel);
+    delete panel.dataset.subtitleAnchor;
+    if (key) {
+      panel.dataset.subtitleAnchor = key;
+      panel.dataset.subtitleNextOffset = String(Math.max(0, Number(key.slice(prefix.length)) - CUE_PAGE_SIZE / 2));
+    }
+    await loadCuePage(panel, host);
+    if (panel.dataset.subtitleTrackId !== String(track.track_id)) return;
+    if (key) return panel.querySelector(`[data-cue-target="${CSS.escape(key)}"]`);
+    const status = panel.querySelector('.subtitle-cue-status');
+    status.textContent = 'No matches in this track. ';
+    const other = panel.subtitleTracks.find(t => [...panel.matchLines.keys()].some(value => value.startsWith(t.content_sha256 + ':')));
+    if (other) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = `Show matches in ${other.display_label}`;
+      button.onclick = () => {
+        const select = panel.querySelector('[data-subtitle-track]');
+        select.value = String(other.track_id);
+        select.dispatchEvent(new Event('change', {bubbles: true}));
+      };
+      status.append(button);
+    }
   }
 
   async function renderClipPanel(clip, host) {
@@ -412,6 +467,8 @@
       channelResults: true,
       prepareResults: prepareSubtitleCards,
       renderResult: renderSubtitleCard,
+      renderContent: subtitleContent,
+      resultKind: 'Subtitle',
       resultPresentation: {
         kinds: ['video', 'clip'],
         prepare: prepareSearchResultPresentation,
@@ -448,6 +505,18 @@
       },
     },
     videoDetail: {
+      async revealMatch(panel, context, host) {
+        setTranscriptExpanded(panel, true);
+        panel.matchLines = new Map(context.lines.map(line => [line.target, line]));
+        const exact = panel.matchLines.has(context.target) ? context.target : '';
+        const track = exact && panel.subtitleTracks.find(t => exact.startsWith(t.content_sha256 + ':'));
+        if (track) {
+          const select = panel.querySelector('[data-subtitle-track]');
+          if (select) select.value = String(track.track_id);
+          panel.dataset.subtitleTrackId = String(track.track_id);
+        }
+        return revealTrackMatch(panel, host, exact);
+      },
       capability: 'video_subtitle_tracks',
       render: renderVideoPanel,
     },

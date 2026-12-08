@@ -58,6 +58,15 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(set(hits), ids)
             self.assertIn("<mark>", hits["abcdefghijk"]["snippet"])
             self.assertIsInstance(hits["abcdefghijk"]["start_ms"], int)
+            lines = plugin.channel_search_lines(list(ids), "resistance")["abcdefghijk"]
+            digest, index = lines[0]["target"].split(":")
+            self.assertEqual(len(digest), 64)
+            self.assertTrue(index.isdigit())
+            self.assertIn("<mark>", lines[0]["snippet"])
+            across = plugin.channel_search_lines(list(ids), "resist searchable")["abcdefghijk"]
+            self.assertEqual([row["offsetMs"] for row in across], [1000, 3000])
+            self.assertIn("<mark>Resistance</mark>", across[0]["snippet"])
+            self.assertIn("<mark>searchable</mark>", across[1]["snippet"])
 
     def test_worker_reports_rate_limit_during_extraction_even_with_a_full_log(self) -> None:
         class QueueStopped(BaseException):
