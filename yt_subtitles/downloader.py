@@ -25,6 +25,15 @@ def _original_audio(info: dict[str, Any]) -> str:
     return langs.pop() if len(langs) == 1 else ""
 
 
+def _matches_original(source: str, original: str) -> bool:
+    # Allow a generic tag and its regional/script variant (ja vs ja-JP),
+    # but don't substitute explicitly different variants (pt-PT vs pt-BR).
+    source = source.casefold()
+    if not original or original.partition("-")[0] in {"und", "mul", "zxx"}:
+        return False
+    return source == original or source.startswith(original + "-") or original.startswith(source + "-")
+
+
 def _shortlist(info: dict[str, Any], *, manual: bool, automatic: bool) -> tuple[TrackMap, TrackMap]:
     native: TrackMap = {}
     auto: TrackMap = {}
@@ -79,9 +88,9 @@ def _shortlist(info: dict[str, Any], *, manual: bool, automatic: bool) -> tuple[
                 auto[auto_key if auto_key not in native else f"{auto_key}-asr"] = [fmt]
                 seen.add(fmt["url"])
                 asr_streams.add(stream)
-            elif not native and english_language(target) and not english_language(source) and source != "und":
-                same_language = source.partition("-")[0].lower() == original.partition("-")[0]
-                rank = (not same_language, kind == "asr", source.lower() != original, source, key)
+            elif (not native and english_language(target) and not english_language(source)
+                  and _matches_original(source, original)):
+                rank = (kind == "asr", source.casefold() != original, source, key)
                 if fallback is None or rank < fallback[0]:
                     fallback = (rank, key, fmt)
     if not native and not auto and fallback:

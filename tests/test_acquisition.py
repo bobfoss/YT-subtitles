@@ -267,7 +267,12 @@ class AcquisitionTests(unittest.TestCase):
             ("original manual translation", foreign, translated, {}, ["ja-manual"]),
             ("original ASR over dubbed manual", foreign, {k: v for k, v in translated.items() if k != "en-ja"},
              {}, ["ja-asr"]),
-            ("unknown original", foreign, translated, {}, ["fr-manual"]),
+            ("unknown original", foreign, translated, {}, []),
+            ("conflicting originals", foreign, translated, {}, []),
+            ("no original captions", foreign, {"en-fr": translated["en-fr"]}, {}, []),
+            ("direct English without original evidence", manual, {**translated, **auto}, {}, ["manual-en", "original"]),
+            ("regional original with generic captions", foreign, translated, {}, ["ja-manual"]),
+            ("conflicting regional tags", {}, {"en-pt-PT": track("pt-pt", lang="pt-PT", target="en")}, {}, []),
             ("manual only does not translate", foreign, translated, {"include_automatic": False}, []),
             ("source evidence missing", {}, {"en": [{"ext": "ttml", "url": "https://example.invalid/unknown"}]}, {}, []),
             ("direct ASR in mixed key", {}, {"en": track("direct", asr=True) + translated["en"]}, {}, ["direct"]),
@@ -285,8 +290,14 @@ class AcquisitionTests(unittest.TestCase):
                 def extract(ydl, url, *, download):
                     formats = [{"url": "https://example.invalid/audio.m4a", "ext": "m4a", "acodec": "aac",
                                 "vcodec": "none", "language": "ja", "language_preference": 10}]
-                    if label == "unknown original":
+                    if label in {"unknown original", "direct English without original evidence"}:
                         formats[0].update(language="uk", language_preference=5)
+                    elif label == "conflicting originals":
+                        formats.append({**formats[0], "language": "fr"})
+                    elif label == "regional original with generic captions":
+                        formats[0].update(language="ja-JP")
+                    elif label == "conflicting regional tags":
+                        formats[0].update(language="pt-BR")
                     return ydl.process_ie_result({
                         "id": "abcdefghijk", "title": "Local fixture", "extractor": "fixture",
                         "extractor_key": "Fixture", "webpage_url": url,

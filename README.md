@@ -70,9 +70,11 @@ or audio. By default it fetches all available direct English TTML streams,
 including named CC tracks, regional English, and English auto-captions. A key
 such as `en` alone is not evidence: the timed-text URL must identify an English
 source without a translation target. Only when no eligible direct track is
-offered does it request one English translation. It prefers the original audio
-language when identifiable, then creator-provided captions over auto-captions.
-If neither form of English is offered it reports `no_track`. It stages downloads under the ignored
+offered can it request one English translation, and only from captions matching
+the confirmed original audio language. Within that language it prefers creator-provided
+captions over auto-captions. If the original language is unknown, ambiguous, or
+lacks a translatable track, it reports `no_track` without a caption download.
+It stages downloads under the ignored
 `transcripts/` directory sharded by the first two video-ID characters, and
 immediately sends each file through the same idempotent importer used by
 `import-files`. A normal fetch removes its newly created staging files after

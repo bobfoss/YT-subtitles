@@ -115,9 +115,11 @@ TTML retrieval and sends successful staging files through the existing
 idempotent importer. In the same extraction it selects distinct direct English
 TTML streams using the timed-text source and translation target, not the
 yt-dlp key alone. With no direct option it selects one translation into
-English, preferring sources matching explicitly identified original audio
-(not the default playback dub), then non-ASR sources. With no evidence of
-original audio it prefers a non-ASR source, using a stable ordering for ties.
+English only from a source matching the explicitly identified original audio
+(not the default playback dub). A generic language tag can match a more specific
+variant; explicitly conflicting variants cannot. Within eligible sources,
+prefer non-ASR captions. Missing or conflicting original-language evidence,
+or no matching translatable source, yields no track rather than another language.
 Manual-only never requests machine translations. The import saves the caption name and type, not
 signed URLs, in the revision provenance. The transcript picker defaults to
 plain English and collapses identical payloads after ranking the labels.

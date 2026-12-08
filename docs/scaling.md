@@ -95,8 +95,9 @@ without video or audio, keeps network work outside database transactions,
 protects configured cookie exports with disposable working copies, classifies
 per-video outcomes, and sends successful files through the same idempotent
 ingestion boundary as directory imports. It downloads one TTML per distinct
-direct English stream, suppressing aliases, or one English translation if
-no direct option exists. It needs no second metadata fetch and
+direct English stream, suppressing aliases, or one English translation from the
+confirmed original audio language if no direct option exists. Otherwise it makes
+no caption request. It needs no second metadata fetch and
 supports explicit yt-dlp language patterns, manual-only, automatic-only,
 download-only, cookies, and proxy overrides. Normal imported captures are
 temporary staging files and are deleted once every fetched track is stored in
