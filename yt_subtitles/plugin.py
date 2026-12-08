@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 import urllib.parse
 from collections.abc import Iterable
@@ -15,10 +16,12 @@ from .acquisition import (
     YOUTUBE_VIDEO_ID,
     retrieve_subtitles,
 )
-from .config import config_path, load_config, optional_config_path
+from .config import config_path, load_config, optional_config_path, save_preferred_language
 from .database import INTEGRATION_CONTRACT_VERSION, SCHEMA_VERSION, database_status
+from .languages import DEFAULT_LANGUAGE, LANGUAGES, language_name, normalize_language
 from .queries import (
     list_video_availability,
+    list_video_ids_with_language,
     list_clip_search_matches,
     list_video_projections,
     list_video_search_matches,
@@ -117,7 +120,7 @@ class YTSubtitlesPlugin:
     plugin_name = "YT Subtitles"
     plugin_version = __version__
     plugin_api_version = 2
-    required_host_features = frozenset({"library_video_lookup_v1"})
+    required_host_features = frozenset({"library_video_lookup_v1", "admin_select_settings_v1", "worker_outcome_scopes_v1"})
     capabilities = frozenset(
         {
             "subtitle_search",
@@ -136,6 +139,7 @@ class YTSubtitlesPlugin:
     def __init__(self) -> None:
         self._database_path: Path | None = None
         self._config: dict[str, Any] = {}
+        self._config_lock = threading.Lock()
         self._host_context: Any | None = None
         self._channel_metric_catalog_revision = ""
         self._channel_metric_refreshed_at = 0.0
@@ -179,6 +183,28 @@ class YTSubtitlesPlugin:
         self._channel_metric_value = value
         return value
 
+    def admin_select_settings(self) -> tuple[dict[str, Any], ...]:
+        tag = self._config["preferred_language"]
+        options = {**LANGUAGES, tag: language_name(tag)}
+        return ({
+            "id": "preferred-language",
+            "label": "Preferred subtitle language",
+            "description": "Applies to new fetches and which transcript opens first. Saving does not queue any jobs.",
+            "value": tag,
+            "options": [
+                {"value": code, "label": label}
+                for code, label in sorted(options.items(), key=lambda item: item[1].casefold())
+            ],
+        },)
+
+    def save_admin_select_setting(self, setting_id: str, value: str) -> str:
+        if setting_id != "preferred-language":
+            raise ValueError("Unknown subtitle setting")
+        with self._config_lock:
+            tag = save_preferred_language(self._config, value)
+            self._config = {**self._config, "preferred_language": tag}
+            return tag
+
     def worker_processes(self) -> tuple[dict[str, Any], ...]:
         try:
             max_in_flight = max(
@@ -187,6 +213,7 @@ class YTSubtitlesPlugin:
             )
         except (TypeError, ValueError):
             max_in_flight = 4
+        language = language_name(self._config.get("preferred_language", DEFAULT_LANGUAGE))
         hooks = ["video_scan", "clip_scan"]
         if self._config.get("hook_library_update") is True:
             hooks.append("library_update")
@@ -195,15 +222,14 @@ class YTSubtitlesPlugin:
                 "id": "fetch",
                 "name": "Fetch subtitles",
                 "description": (
-                    "Queue yt-dlp subtitle-only retrieval for library videos that "
-                    "do not yet have subtitle tracks."
+                    f"Queue subtitle retrieval for library videos without {language} subtitles."
                 ),
                 "service": "youtube",
                 "maxInFlight": max_in_flight,
                 "adminSurface": "advanced",
                 "buttonLabel": "Fetch subtitles",
                 "confirm": (
-                    "Queue subtitle retrieval for library videos without subtitles? "
+                    f"Queue subtitle retrieval for library videos without {language} subtitles? "
                     "The common worker queue can be stopped and resumed."
                 ),
                 "hooks": tuple(hooks),
@@ -221,8 +247,10 @@ class YTSubtitlesPlugin:
         status = self.status()
         if status["state"] != "ready" or self._database_path is None:
             raise RuntimeError("YT Subtitles is not ready")
-        existing_video_ids = frozenset(list_video_projections(self._database_path))
-        latest_outcomes = context.latest_worker_outcomes("fetch")
+        language = self._config["preferred_language"]
+        latest_outcomes = context.latest_worker_outcomes(
+            "fetch", scope=language, include_unscoped=language == DEFAULT_LANGUAGE,
+        )
         try:
             stale_days = max(
                 0,
@@ -317,13 +345,18 @@ class YTSubtitlesPlugin:
         candidate_titles: dict[str, str] = {}
         for video_id, title in candidates:
             candidate_titles.setdefault(video_id, title)
+        existing_video_ids = list_video_ids_with_language(
+            self._database_path, language,
+            candidate_titles if requested_video_ids is not None or requested_clip_ids is not None else None,
+        )
         return (
             {
-                "task_id": video_id,
+                "task_id": video_id if language == DEFAULT_LANGUAGE else f"{video_id}:{language}",
                 "subject_id": video_id,
                 "video_id": video_id,
                 "title": title,
-                "payload": {},
+                "payload": {"preferred_language": language},
+                "outcome_scope": language,
             }
             for video_id, title in candidate_titles.items()
             if video_id not in existing_video_ids
@@ -350,10 +383,14 @@ class YTSubtitlesPlugin:
                 "skipped": 1,
                 "message": "Cancelled before subtitle retrieval started",
             }
+        # Pre-existing unscoped tasks were queued under the English-only policy.
+        language = normalize_language((task.get("payload") or {}).get("preferred_language", DEFAULT_LANGUAGE))
+        label = language_name(language)
         result = retrieve_subtitles(
             self._database_path,
             [video_id],
-            output_directory=config_path(self._config, "download_directory"),
+            preferred_language=language,
+            output_directory=config_path(self._config, "download_directory") / language,
             cookie_file=optional_config_path(self._config, "youtube_cookies"),
             proxy_url=str(self._config.get("proxy") or ""),
             on_rate_limit=lambda: runtime.log("error", "YouTube returned HTTP 429 (Too Many Requests) while fetching subtitles."),
@@ -365,17 +402,17 @@ class YTSubtitlesPlugin:
         if outcome == "found":
             track_count = int(target.get("subtitleFileCount") or 0)
             removed_file_count = int(target.get("removedImportedFileCount") or 0)
-            message = f"Fetched {track_count} subtitle track(s) for {video_id}"
+            message = f"Fetched {track_count} subtitle track(s) for {video_id} ({label})"
             if removed_file_count:
                 message += (
                     f"; removed {removed_file_count} imported staging file(s)"
                 )
             level = "info"
         elif outcome == "no_track":
-            message = f"No matching subtitle track is available for {video_id}"
+            message = f"No eligible {label} captions for {video_id}"
             level = "warn"
         else:
-            message = f"Subtitle retrieval {outcome.replace('_', ' ')} for {video_id}"
+            message = f"Subtitle retrieval {outcome.replace('_', ' ')} for {video_id} ({label})"
             if outcome == "transient_failure" and target.get("failureDetail"):
                 message += f": {target['failureDetail']}"
             level = "error" if outcome != "unavailable" else "warn"
@@ -635,7 +672,9 @@ class YTSubtitlesPlugin:
                 return 400, {"error": str(exc)}
         if path.startswith("videos/") and path.endswith("/tracks"):
             video_id = urllib.parse.unquote(path[len("videos/") : -len("/tracks")])
-            return 200, list_video_tracks(self._database_path, video_id)
+            return 200, list_video_tracks(
+                self._database_path, video_id, preferred_language=self._config["preferred_language"],
+            )
         if path == "search":
             search_query = (query.get("q") or [""])[0]
             try:

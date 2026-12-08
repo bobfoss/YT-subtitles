@@ -251,6 +251,22 @@ class AcquisitionTests(unittest.TestCase):
         }
         cases = (
             ("both", manual, auto, {}, ["manual-en", "original"]),
+            ("Spanish direct", {**manual, "es": track("manual-es", lang="es", name="Spanish")},
+             {**auto, "es-orig": track("auto-es", lang="es", asr=True)},
+             {"preferred_language": "es"}, ["manual-es", "auto-es"]),
+            ("Spanish translation", foreign,
+             {"es": track("dub-es", lang="uk", target="es", asr=True),
+              "es-ja": track("ja-to-es", lang="ja", target="es-ja", name="Spanish from Japanese")},
+             {"preferred_language": "es"}, ["ja-to-es"]),
+            ("regional target", foreign, {
+                "es": track("generic-es", lang="ja", target="es", asr=True),
+                "es-419-ja": track("latam-es", lang="ja", target="es-419-ja")
+             }, {"preferred_language": "es-419"}, ["latam-es"]),
+            ("regional direct fallback", {"pt": track("generic-pt", lang="pt"),
+                                          "pt-PT": track("portugal-pt", lang="pt-PT")},
+             {}, {"preferred_language": "pt-br"}, ["generic-pt"]),
+            ("conflicting preferred variant", {"pt-PT": track("portugal-pt", lang="pt-PT")},
+             {}, {"preferred_language": "pt-br"}, []),
             ("same-language alias", manual, {**auto, "en-en": track("manual-en")}, {}, ["manual-en", "original"]),
             ("same URL for both", manual, {"en-orig": track("manual-en")}, {}, ["manual-en"]),
             ("manual and translated fallback", manual, {"en": auto["en"]}, {}, ["manual-en"]),
@@ -311,7 +327,7 @@ class AcquisitionTests(unittest.TestCase):
                     requested.append(urllib.parse.urlsplit(info["url"]).path.lstrip("/"))
                     target = urllib.parse.parse_qs(urllib.parse.urlsplit(info["url"]).query).get("tlang")
                     if target:
-                        self.assertEqual(target, ["en"])
+                        self.assertEqual(target, [options.get("preferred_language", "en")])
                     if label == "rate limited":
                         raise DownloadError("HTTP Error 429: Too Many Requests")
                     Path(filename).write_bytes(TTML.replace(b"Fetched cue", requested[-1].encode()))
@@ -333,6 +349,9 @@ class AcquisitionTests(unittest.TestCase):
                 else:
                     self.assertEqual(target["status"], "found" if expected else "no_track")
                     self.assertEqual(target["subtitleFileCount"], len(expected))
+                    if label == "Spanish translation":
+                        tracks = list_video_tracks(database, "abcdefghijk", preferred_language="es")["tracks"]
+                        self.assertEqual(tracks[0]["display_label"], "Spanish (translated from Japanese)")
                     if label == "same-language alias":
                         self.assertEqual(target["subtitleLanguages"], ["en-en", "en-orig"])
                     if label in {"both", "same-language alias"}:

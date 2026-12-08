@@ -75,7 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "yt-dlp subtitle language pattern; repeat for multiple patterns "
-            "(default: all direct English captions, otherwise one translation from the confirmed original language)"
+            "(default: use the configured preferred language and translate only from the confirmed original language)"
         ),
     )
     source_group = fetch_parser.add_mutually_exclusive_group()
@@ -193,6 +193,7 @@ def main(argv: list[str] | None = None) -> None:
                 else str(config.get("proxy") or "")
             ),
             languages=args.language,
+            preferred_language=config["preferred_language"],
             include_manual=not args.automatic_only,
             include_automatic=not args.manual_only,
             import_downloads=not args.no_import,
@@ -205,7 +206,7 @@ def main(argv: list[str] | None = None) -> None:
         _print_json(search_subtitles(database, args.query, limit=args.limit, offset=args.offset))
         return
     if command == "tracks":
-        _print_json(list_video_tracks(database, args.video_id))
+        _print_json(list_video_tracks(database, args.video_id, preferred_language=config["preferred_language"]))
         return
     raise SystemExit(f"Unknown command: {command}")
 

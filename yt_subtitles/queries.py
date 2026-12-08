@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
 from .database import connect
 from .importers import parse_ttml
+from .languages import DEFAULT_LANGUAGE, language_match
 from .payloads import decompress_payload
 from .track_labels import transcript_presentation
 
@@ -72,7 +74,9 @@ def list_video_projections(db_path: Path | str) -> dict[str, dict[str, str]]:
         conn.close()
 
 
-def list_video_tracks(db_path: Path | str, video_id: str) -> dict[str, Any]:
+def list_video_tracks(
+    db_path: Path | str, video_id: str, *, preferred_language: str = DEFAULT_LANGUAGE,
+) -> dict[str, Any]:
     conn = connect(db_path, read_only=True)
     try:
         rows = conn.execute(
@@ -112,7 +116,7 @@ def list_video_tracks(db_path: Path | str, video_id: str) -> dict[str, Any]:
         for row in rows:
             track = dict(row)
             identity = json.loads(track.pop("provenance_json")).get("caption") or {}
-            rank, track["display_label"] = transcript_presentation(track, identity)
+            rank, track["display_label"] = transcript_presentation(track, identity, preferred_language)
             tracks.append((rank, track))
         tracks.sort(key=lambda item: item[0])
         return {"videoId": video_id, "tracks": [track for _, track in tracks]}
@@ -178,6 +182,36 @@ def subtitle_catalog_revision(db_path: Path | str) -> str:
         if stats is None:
             raise RuntimeError("Subtitle catalog statistics are missing")
         return str(stats["updated_at"])
+    finally:
+        conn.close()
+
+
+def list_video_ids_with_language(
+    db_path: Path | str, preferred_language: str, video_ids: Iterable[str] | None = None,
+) -> frozenset[str]:
+    conn = connect(db_path, read_only=True)
+    try:
+        matched: set[str] = set()
+        ids = list(dict.fromkeys(video_ids)) if video_ids is not None else None
+        batches = [None] if ids is None else [ids[i:i + 500] for i in range(0, len(ids), 500)]
+        for batch in batches:
+            where = "" if batch is None else "WHERE t.media_id IN (" + ",".join("?" for _ in batch) + ")"
+            matched.update(
+                str(row["media_id"])
+                for row in conn.execute(
+                    f"""
+                    SELECT DISTINCT t.media_id,
+                           COALESCE(NULLIF(json_extract(r.provenance_json, '$.caption.language_tag'), ''),
+                                    t.language_tag) AS caption_language
+                    FROM subtitle_tracks t
+                    JOIN subtitle_revisions r ON r.revision_id = t.current_revision_id
+                    {where}
+                    """,
+                    batch or (),
+                )
+                if language_match(row["caption_language"], preferred_language) is not None
+            )
+        return frozenset(matched)
     finally:
         conn.close()
 

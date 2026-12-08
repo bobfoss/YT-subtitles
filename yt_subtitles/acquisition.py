@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .importers import import_subtitle_file
+from .languages import DEFAULT_LANGUAGE, normalize_language
 from .track_labels import downloaded_caption_identity
 
 
@@ -134,12 +135,12 @@ class _YtdlpLogger:
         self.warning(message)
 
 
-def _load_youtube_dl_class(*, default_english: bool) -> type[Any]:
+def _load_youtube_dl_class(*, preferred_selection: bool) -> type[Any]:
     try:
-        if default_english:
-            from .downloader import EnglishSubtitleDL
+        if preferred_selection:
+            from .downloader import PreferredSubtitleDL
 
-            return EnglishSubtitleDL
+            return PreferredSubtitleDL
         from yt_dlp import YoutubeDL
     except ImportError as exc:
         raise RuntimeError(
@@ -228,6 +229,7 @@ def retrieve_subtitles(
     cookie_file: Path | str | None = None,
     proxy_url: str = "",
     languages: Sequence[str] | None = None,
+    preferred_language: str = DEFAULT_LANGUAGE,
     include_manual: bool = True,
     include_automatic: bool = True,
     import_downloads: bool = True,
@@ -240,6 +242,7 @@ def retrieve_subtitles(
             f"Subtitle retrieval accepts 1 to {MAX_ACQUISITION_BATCH_SIZE} targets"
         )
     normalized_languages = _normalized_languages(languages) if languages else None
+    preferred = normalize_language(preferred_language) if normalized_languages is None else ""
     normalized_targets = [
         (str(target), *normalize_youtube_target(str(target))) for target in targets
     ]
@@ -253,7 +256,7 @@ def retrieve_subtitles(
         path.resolve() for path in output_path.rglob("*.ttml") if path.is_file()
     }
     logger = _YtdlpLogger(on_rate_limit)
-    YoutubeDL = _load_youtube_dl_class(default_english=normalized_languages is None)
+    YoutubeDL = _load_youtube_dl_class(preferred_selection=normalized_languages is None)
     target_results: list[dict[str, Any]] = []
     all_subtitle_files: list[Path] = []
     imported_file_count = 0
@@ -280,7 +283,8 @@ def retrieve_subtitles(
         if normalized_languages:
             options["subtitleslangs"] = list(normalized_languages)
         else:
-            # EnglishSubtitleDL narrows the available maps; request all of that shortlist.
+            options["yts_preferred_language"] = preferred
+            # PreferredSubtitleDL narrows the available maps; request all of that shortlist.
             options["allsubtitles"] = True
         if proxy_url.strip():
             options["proxy"] = proxy_url.strip()

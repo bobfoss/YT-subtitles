@@ -1,4 +1,5 @@
 {
+  "preferred_language": "en",
   "database": "yt_subtitles.sqlite3",
   "download_directory": "transcripts",
   "youtube_cookies": "",

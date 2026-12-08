@@ -170,6 +170,16 @@ are skipped.
 the current video-to-payload search projection, and FTS row counts. Add
 `--full-payloads` to decompress and checksum every canonical source payload.
 
+**Advanced Admin → Plugins → YT Subtitles → Preferred subtitle language**
+sets one language (English by default) for future fetches and default video and
+clip transcripts. Standalone `fetch` and `tracks` use the same setting;
+explicit `fetch --language` still accepts yt-dlp patterns as an override.
+Direct captions take precedence. If none qualify, a single translation may be
+fetched from confirmed original-language captions. Saving does not queue work
+or remove stored tracks; search and Subtitled still include every language.
+The Fetch subtitles button explicitly fills gaps for the selected language,
+and queued tasks keep their original language.
+
 After updating YTS, run `yt-subtitles init` against the existing configuration
 to upgrade the catalog in place. Schema 3 migrates published schema 2 without
 re-importing captions or rebuilding full-text search. YT Library does not run

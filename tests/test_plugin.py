@@ -112,7 +112,7 @@ class PluginTests(unittest.TestCase):
                     ):
                         result = plugin.run_worker("fetch", {"video_id": "FHq90WNJge0"}, runtime)
 
-                    summary = f"Subtitle retrieval transient failure for FHq90WNJge0: {detail}"
+                    summary = f"Subtitle retrieval transient failure for FHq90WNJge0 (English): {detail}"
                     self.assertEqual(result["outcome"], "transient_failure")
                     self.assertEqual(result["message"], summary)
                     self.assertEqual(result["failed"], 1)
@@ -486,7 +486,8 @@ class PluginTests(unittest.TestCase):
                         "subject_id": "abcdefghijk",
                         "video_id": "abcdefghijk",
                         "title": "Missing",
-                        "payload": {},
+                        "payload": {"preferred_language": "en"},
+                        "outcome_scope": "en",
                     }
                 ],
             )
@@ -514,14 +515,16 @@ class PluginTests(unittest.TestCase):
                         "subject_id": "abcdefghijk",
                         "video_id": "abcdefghijk",
                         "title": "Missing",
-                        "payload": {},
+                        "payload": {"preferred_language": "en"},
+                        "outcome_scope": "en",
                     },
                     {
                         "task_id": "zzzzzzzzzzz",
                         "subject_id": "zzzzzzzzzzz",
                         "video_id": "zzzzzzzzzzz",
                         "title": "",
-                        "payload": {},
+                        "payload": {"preferred_language": "en"},
+                        "outcome_scope": "en",
                     },
                 ],
             )
@@ -617,12 +620,63 @@ class PluginTests(unittest.TestCase):
             retrieve.assert_called_once_with(
                 database,
                 ["abcdefghijk"],
-                output_directory=root / "transcripts",
+                preferred_language="en",
+                output_directory=root / "transcripts" / "en",
                 cookie_file=root / "cookies.txt",
                 proxy_url="socks5h://127.0.0.1:1080",
                 on_rate_limit=ANY,
             )
             runtime.log.assert_any_call("debug", "downloaded")
+
+
+    def test_language_setting_persists_and_queued_jobs_keep_their_language(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            db = root / "subs.sqlite3"
+            config = root / "settings.json"
+            config.write_text('{"database":"subs.sqlite3","unknown_option":"keep"}', encoding="utf-8")
+            context = Mock(plugin_config={"config": str(config)})
+            context.resolve_path.side_effect = Path
+            plugin = create_plugin()
+            plugin.start(context)
+            source = root / "Example [abcdefghijk].en.ttml"
+            source.write_bytes(TTML)
+            import_subtitle_file(db, source)
+            planner = Mock()
+            planner.library_videos.return_value = [{"video_id": "abcdefghijk", "title": "Example"}]
+            planner.latest_worker_outcomes.return_value = {}
+            self.assertEqual(list(plugin.plan_worker("fetch", planner, {})), [])
+            self.assertEqual(plugin.admin_select_settings()[0]["value"], "en")
+
+            with self.assertRaises(ValueError):
+                plugin.save_admin_select_setting("preferred-language", ["en", "es"])
+            self.assertEqual(plugin.save_admin_select_setting("preferred-language", "es"), "es")
+            tasks = list(plugin.plan_worker("fetch", planner, {}))
+            planner.latest_worker_outcomes.assert_called_with("fetch", scope="es", include_unscoped=False)
+            self.assertEqual([(t["task_id"], t["outcome_scope"]) for t in tasks],
+                             [("abcdefghijk:es", "es")])
+
+            restarted = create_plugin()
+            restarted.start(context)
+            self.assertEqual(restarted.admin_select_settings()[0]["value"], "es")
+            self.assertIn('"unknown_option": "keep"', config.read_text(encoding="utf-8"))
+            self.assertIn("Spanish", restarted.worker_processes()[0]["confirm"])
+            restarted.save_admin_select_setting("preferred-language", "en")
+            runtime = Mock()
+            runtime.stop_requested.return_value = False
+            with patch("yt_subtitles.plugin.retrieve_subtitles", return_value={"targets": [{"status": "no_track"}]}) as retrieve:
+                result = restarted.run_worker("fetch", tasks[0], runtime)
+            self.assertEqual(retrieve.call_args.kwargs["preferred_language"], "es")
+            self.assertIn("No eligible Spanish captions", result["message"])
+
+            spanish = root / "Example [abcdefghijk].es.ttml"
+            spanish.write_bytes(TTML.replace(b'xml:lang="en"', b'xml:lang="es"'))
+            import_subtitle_file(db, spanish)
+            restarted.save_admin_select_setting("preferred-language", "es")
+            self.assertEqual(list(restarted.plan_worker("fetch", planner, {})), [])
+            status, details = restarted.handle_api("GET", "videos/abcdefghijk/tracks", {})
+            self.assertEqual(status, 200)
+            self.assertEqual([track["language_tag"] for track in details["tracks"]], ["es", "en"])
 
 
 if __name__ == "__main__":
