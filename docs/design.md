@@ -112,9 +112,13 @@ removing the plugin prevents its assets from loading and leaves normal YT
 Library queries and presentation unchanged.
 The acquisition primitive uses yt-dlp for bounded, synchronous, direct-video
 TTML retrieval and sends successful staging files through the existing
-idempotent importer. In the same extraction it selects native manual English
-and original English ASR if offered, falling back to ordinary automatic `en`
-only if neither is available. The import saves the caption name and type, not
+idempotent importer. In the same extraction it selects distinct direct English
+TTML streams using the timed-text source and translation target, not the
+yt-dlp key alone. With no direct option it selects one translation into
+English, preferring sources matching explicitly identified original audio
+(not the default playback dub), then non-ASR sources. With no evidence of
+original audio it prefers a non-ASR source, using a stable ordering for ties.
+Manual-only never requests machine translations. The import saves the caption name and type, not
 signed URLs, in the revision provenance. The transcript picker defaults to
 plain English and collapses identical payloads after ranking the labels.
 A download error is not evidence of an absent track. Explicit CLI

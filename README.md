@@ -66,9 +66,13 @@ not create or use a YTS-local `.venv`.
 
 `fetch` accepts only direct YouTube video IDs and direct video URLs; it never
 uses search fallback and it disables playlist expansion. It downloads no video
-or audio. By default it fetches plain English captions and the original English
-auto-captions (`en-orig`) when offered, without also fetching their aliases.
-If neither is offered, ordinary automatic `en` is the fallback. It stages downloads under the ignored
+or audio. By default it fetches all available direct English TTML streams,
+including named CC tracks, regional English, and English auto-captions. A key
+such as `en` alone is not evidence: the timed-text URL must identify an English
+source without a translation target. Only when no eligible direct track is
+offered does it request one English translation. It prefers the original audio
+language when identifiable, then creator-provided captions over auto-captions.
+If neither form of English is offered it reports `no_track`. It stages downloads under the ignored
 `transcripts/` directory sharded by the first two video-ID characters, and
 immediately sends each file through the same idempotent importer used by
 `import-files`. A normal fetch removes its newly created staging files after
@@ -98,8 +102,9 @@ The video and clip transcript picker prefers plain **English** over **English
 (auto-generated)**, and shows byte-identical captures only once. Older captures
 use unambiguous source keys where available; a bare historical `en` does not
 establish whether a track was manual, automatic, or translated. The downloader chooses
-from the video's advertised tracks before downloading: `en` can be a translation,
-so a failed `en-orig` download does not trigger a second request for `en`.
+from the video's advertised tracks before downloading, so a failed direct
+download never triggers a translation request. Named direct streams use
+YouTube's labels; a fallback is labeled, for example, **English (translated from Japanese)**.
 Fetched TTML files are staging artifacts: after every track imports successfully, YTS removes all
 files created by that fetch. The database retains track identities but stores
 byte-identical text once in its content-addressed payload table. Pre-existing

@@ -75,7 +75,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "yt-dlp subtitle language pattern; repeat for multiple patterns "
-            "(default: plain English and original English auto-captions; en fallback)"
+            "(default: all direct English captions, otherwise one English translation)"
         ),
     )
     source_group = fetch_parser.add_mutually_exclusive_group()

@@ -226,22 +226,55 @@ class AcquisitionTests(unittest.TestCase):
                 )
 
     def test_track_selection_in_real_downloader_before_any_caption_request(self) -> None:
-        def track(label, ext="ttml"):
-            return [{"ext": ext, "url": f"https://example.invalid/{label}"}]
+        def track(label, ext="ttml", *, lang="en", target="", asr=False, name="", stream_name=""):
+            params = {"lang": lang}
+            if stream_name:
+                params["name"] = stream_name
+            if target:
+                params["tlang"] = target
+            if asr:
+                params["kind"] = "asr"
+            return [{"ext": ext, "url": f"https://example.invalid/{label}?{urllib.parse.urlencode(params)}",
+                     "name": name}]
 
         manual = {"en": track("manual-en")}
-        auto = {"en": track("auto-en"), "en-orig": track("original")}
+        auto = {"en": track("auto-en", lang="uk", target="en", asr=True),
+                "en-orig": track("original", asr=True)}
+        cc = track("cc1", name="English - CC1")
+        dtv = track("dtv", name="English - DTVCC1")
+        foreign = {"ja": track("native-ja", lang="ja", name="Japanese"),
+                   "fr": track("native-fr", lang="fr", name="French")}
+        translated = {
+            "en": track("dub", lang="uk", target="en", asr=True) + track("ja-asr", lang="ja", target="en", asr=True),
+            "en-fr": track("fr-manual", lang="fr", target="en-fr", name="English from French"),
+            "en-ja": track("ja-manual", lang="ja", target="en-ja", name="English from Japanese"),
+        }
         cases = (
             ("both", manual, auto, {}, ["manual-en", "original"]),
             ("same-language alias", manual, {**auto, "en-en": track("manual-en")}, {}, ["manual-en", "original"]),
             ("same URL for both", manual, {"en-orig": track("manual-en")}, {}, ["manual-en"]),
-            ("manual and translated fallback", manual, {"en": track("auto-en")}, {}, ["manual-en"]),
+            ("manual and translated fallback", manual, {"en": auto["en"]}, {}, ["manual-en"]),
             ("regional manual", {"en-GB": track("regional")}, auto, {}, ["regional", "original"]),
-            ("only original", {}, {"en-orig": track("original")}, {}, ["original"]),
-            ("ordinary English only", {}, {"en": track("auto-en")}, {}, ["auto-en"]),
+            ("only original", {}, {"en-orig": track("original", asr=True)}, {}, ["original"]),
+            ("ordinary English only", {}, {"en": track("auto-en", asr=True)}, {}, ["auto-en"]),
             ("manual only", manual, auto, {"include_automatic": False}, ["manual-en"]),
             ("automatic only", manual, auto, {"include_manual": False}, ["original"]),
-            ("no eligible language", {}, {"en-GB": track("regional")}, {}, []),
+            ("regional ASR", {}, {"en-GB-orig": track("uk-asr", lang="en-GB", asr=True)}, {}, ["uk-asr"]),
+            ("no eligible language", {}, {"en": track("wrong-target", lang="fr", target="es")}, {}, []),
+            ("all direct streams", {"en-cc": cc, "en-dtv": dtv}, {**translated, **auto, "en-en-cc": cc}, {},
+             ["cc1", "dtv", "original"]),
+            ("English subs on Japanese audio", {**foreign, "en": manual["en"]}, translated, {}, ["manual-en"]),
+            ("original manual translation", foreign, translated, {}, ["ja-manual"]),
+            ("original ASR over dubbed manual", foreign, {k: v for k, v in translated.items() if k != "en-ja"},
+             {}, ["ja-asr"]),
+            ("unknown original", foreign, translated, {}, ["fr-manual"]),
+            ("manual only does not translate", foreign, translated, {"include_automatic": False}, []),
+            ("source evidence missing", {}, {"en": [{"ext": "ttml", "url": "https://example.invalid/unknown"}]}, {}, []),
+            ("direct ASR in mixed key", {}, {"en": track("direct", asr=True) + translated["en"]}, {}, ["direct"]),
+            ("ASR stream aliases", {}, {
+                "en-orig": track("original", asr=True),
+                "en": track("another-client", asr=True) + track("other-stream", asr=True, stream_name="second"),
+            }, {}, ["original", "other-stream"]),
             ("original not in TTML", manual, {"en-orig": track("original", "vtt")}, {}, ["manual-en"]),
             ("explicit languages", manual, auto, {"languages": ["en", "en-orig"]}, ["manual-en", "original"]),
             ("rate limited", manual, auto, {}, ["manual-en"]),
@@ -250,19 +283,27 @@ class AcquisitionTests(unittest.TestCase):
             with self.subTest(label=label), tempfile.TemporaryDirectory() as folder:
                 requested = []
                 def extract(ydl, url, *, download):
+                    formats = [{"url": "https://example.invalid/audio.m4a", "ext": "m4a", "acodec": "aac",
+                                "vcodec": "none", "language": "ja", "language_preference": 10}]
+                    if label == "unknown original":
+                        formats[0].update(language="uk", language_preference=5)
                     return ydl.process_ie_result({
                         "id": "abcdefghijk", "title": "Local fixture", "extractor": "fixture",
                         "extractor_key": "Fixture", "webpage_url": url,
                         "url": "https://example.invalid/video.mp4",
+                        "formats": formats,
                         "subtitles": subtitles, "automatic_captions": automatic,
                     }, download=download)
 
                 def download_caption(ydl, filename, info, *, subtitle=False):
                     self.assertTrue(subtitle)
-                    requested.append(info["url"].rsplit("/", 1)[-1])
+                    requested.append(urllib.parse.urlsplit(info["url"]).path.lstrip("/"))
+                    target = urllib.parse.parse_qs(urllib.parse.urlsplit(info["url"]).query).get("tlang")
+                    if target:
+                        self.assertEqual(target, ["en"])
                     if label == "rate limited":
                         raise DownloadError("HTTP Error 429: Too Many Requests")
-                    Path(filename).write_bytes(TTML.replace(b"Fetched cue", info["url"].rsplit("/", 1)[-1].encode()))
+                    Path(filename).write_bytes(TTML.replace(b"Fetched cue", requested[-1].encode()))
                     return True, True
 
                 with (
@@ -287,6 +328,12 @@ class AcquisitionTests(unittest.TestCase):
                         tracks = list_video_tracks(database, "abcdefghijk")["tracks"]
                         self.assertEqual([t["display_label"] for t in tracks], ["English", "English (auto-generated)"])
                         self.assertNotEqual(tracks[0]["content_sha256"], tracks[1]["content_sha256"])
+                    if label in {"original manual translation", "original ASR over dubbed manual"}:
+                        tracks = list_video_tracks(database, "abcdefghijk")["tracks"]
+                        self.assertEqual(tracks[0]["display_label"], "English (translated from Japanese)")
+                    if label == "all direct streams":
+                        self.assertEqual({t["display_label"] for t in list_video_tracks(database, "abcdefghijk")["tracks"]},
+                                         {"English - CC1", "English - DTVCC1", "English (auto-generated)"})
 
     def test_retrieve_download_only_keeps_capture_files(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

@@ -135,6 +135,19 @@ class ImporterTests(unittest.TestCase):
             import_subtitle_file(database, fallback)
             self.assertEqual(tracks()[-1]["display_label"], evidence["label"])
 
+    def test_verified_names_for_file_only_streams_and_same_language_aliases(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            db = Path(folder) / "subs.sqlite3"
+            for key in ("en-uYU-mmqFLq8", "en-en-uYU-mmqFLq8", "en-JkeT_87f4cc", "en-ehkg1hFWq8A"):
+                path = Path(folder) / f"Example [LdkPZ8nZBEY].{key}.ttml"
+                path.write_bytes(TTML)
+                import_subtitle_file(db, path)
+            tracks = list_video_tracks(db, "LdkPZ8nZBEY")["tracks"]
+            self.assertCountEqual([t["display_label"] for t in tracks],
+                                  ["English - CC1", "English - CC1", "English - DTVCC1", "English - Default"])
+            import_subtitle_file(db, path, caption_identity={"kind": "manual", "label": "Name from player"})
+            self.assertIn("Name from player", [t["display_label"] for t in list_video_tracks(db, "LdkPZ8nZBEY")["tracks"]])
+
     def test_preflight_reports_deduplication_without_writing(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
