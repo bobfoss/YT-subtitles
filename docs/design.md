@@ -22,8 +22,10 @@ Library may hydrate source video IDs from its canonical video database.
 - `media_items` contains a required YouTube video ID and an optional title
   snapshot. Imports without a determinable YouTube ID are rejected; titles and
   subtitle content are never treated as identity substitutes.
-- `subtitle_tracks` distinguishes source tracks by service, media ID, language,
-  source key, and track kind. A video can have any number of tracks.
+- `subtitle_tracks` identifies a track by YouTube video ID, source, source track
+  key, and language tag. Manual, automatic, or translated caption evidence and
+  YouTube's display label belong to the revision's `provenance_json.caption`.
+  A yt-dlp `-orig` suffix is not an authorship or original-language flag.
 - `subtitle_payloads` stores each exact source payload once by SHA-256 as a
   verified zlib-compressed BLOB, along with logical cue and segment counts.
 - `subtitle_revisions` records when a track was observed with a payload.
@@ -60,9 +62,12 @@ counting at 10,000 hits. Responses state whether `total` is exact. Result pages
 remain bounded to 500 hits, preventing an API request from materializing an
 unbounded response.
 
-While the project is unpublished alpha, schema versions are compatibility
-markers rather than migration steps. An older local database is rejected with
-a rebuild instruction instead of being modified in place.
+YTS owns schema upgrades. `yt-subtitles init` upgrades published schema 2 to
+schema 3 transactionally without modifying payloads, revisions, or FTS.
+Sidecar integration contract 2 omits the obsolete service, language name,
+track kind, and original flag from track, cue, and search responses. Use the
+track list's `display_label` for presentation and `language_tag` for language.
+The YT Library host plugin protocol is unchanged.
 
 The database keeps media IDs as opaque text, while the current YouTube importer
 requires the recognized 11-character ID in each source filename. Identifier-less

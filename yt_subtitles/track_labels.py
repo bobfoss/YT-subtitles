@@ -65,11 +65,9 @@ def transcript_presentation(
     track: dict[str, Any], identity: dict[str, str],
 ) -> tuple[int, str]:
     tag = track["language_tag"]
-    name = track["language_name"] or ("English" if tag == "en" else tag) or "Unknown language"
-    kind = identity.get("kind") or track["track_kind"]
+    name = ("English" if tag == "en" else tag) or "Unknown language"
+    kind = identity.get("kind") or "unknown"
     label = identity.get("label") or name
-    if not identity and kind not in {"unknown", "manual"}:
-        label = f"{name} · {kind}"
     key = track["source_track_key"]
     if kind == "unknown" and tag == "en":
         if key == "en-en":

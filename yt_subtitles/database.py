@@ -9,8 +9,8 @@ from typing import Any
 
 
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
-SCHEMA_VERSION = 2
-INTEGRATION_CONTRACT_VERSION = 1
+SCHEMA_VERSION = 3
+INTEGRATION_CONTRACT_VERSION = 2
 
 
 def utc_now() -> str:
@@ -78,38 +78,84 @@ def _has_application_tables(conn: sqlite3.Connection) -> bool:
     )
 
 
+def _apply_schema(conn: sqlite3.Connection) -> None:
+    # executescript commits an open transaction; keep DDL and data copies atomic.
+    statement = ""
+    for line in SCHEMA_PATH.read_text(encoding="utf-8").splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            conn.execute(statement)
+            statement = ""
+    if statement.strip():
+        raise RuntimeError("Incomplete subtitle schema statement")
+
+
+def _upgrade_v2(conn: sqlite3.Connection) -> None:
+    # Only these three small identity tables change. Keep all blob, revision,
+    # segment and FTS pages in place, including their existing row IDs.
+    columns = {
+        "media_items": "media_id, title_snapshot, updated_at",
+        "subtitle_tracks": (
+            "track_id, media_id, source, source_track_key, language_tag, "
+            "current_revision_id, created_at, updated_at"
+        ),
+        "current_media_payloads": "media_id, content_sha256, preferred_track_id",
+    }
+    for table in columns:
+        if conn.execute(f"SELECT 1 FROM {table} WHERE service <> 'youtube' LIMIT 1").fetchone():
+            raise RuntimeError(f"Cannot upgrade non-YouTube records in {table}")
+    if conn.execute(
+        "SELECT 1 FROM subtitle_tracks WHERE language_name <> '' OR track_kind <> 'unknown' LIMIT 1"
+    ).fetchone():
+        raise RuntimeError("Cannot discard non-placeholder track metadata in a customized v2 database")
+    for table, fields in columns.items():
+        conn.execute(f"CREATE TEMP TABLE saved_{table} AS SELECT {fields} FROM main.{table}")
+        conn.execute(f"DROP TABLE main.{table}")
+    _apply_schema(conn)
+    for table, fields in columns.items():
+        conn.execute(f"INSERT INTO main.{table}({fields}) SELECT {fields} FROM temp.saved_{table}")
+    for table in (*columns, "subtitle_revisions"):
+        if conn.execute(f"PRAGMA foreign_key_check({table})").fetchone():
+            raise RuntimeError(f"Foreign key violation upgrading {table}")
+
+
+def _schema_message(version: int) -> str:
+    if version == 2:
+        return "Run yt-subtitles init to upgrade this database in place"
+    if version > SCHEMA_VERSION:
+        return f"Subtitle schema {version} is newer than this plugin supports; update YT Subtitles"
+    return f"Subtitle database uses alpha schema {version}; rebuild it for schema {SCHEMA_VERSION}"
+
+
 def initialize_database(db_path: Path | str) -> Path:
     path = Path(db_path).resolve()
     conn = connect(path)
     try:
-        existing_version = _schema_version(conn)
-        if existing_version and existing_version != SCHEMA_VERSION:
-            raise RuntimeError(
-                "Subtitle database uses alpha schema "
-                f"{existing_version}; rebuild it for schema {SCHEMA_VERSION}"
-            )
-        if existing_version == 0 and _has_application_tables(conn):
-            raise RuntimeError(
-                "Subtitle database contains an unversioned schema; rebuild it before use"
-            )
-        schema = SCHEMA_PATH.read_text(encoding="utf-8")
-        now = utc_now()
+        if _schema_version(conn) == SCHEMA_VERSION:
+            return path
+        # The tracks/revisions foreign keys form a cycle. Disable delete actions
+        # on this connection only; validate the rebuilt links before committing.
+        conn.execute("PRAGMA foreign_keys = OFF")
         with conn:
-            conn.executescript(schema)
-            conn.execute(
+            conn.execute("BEGIN IMMEDIATE")
+            version = _schema_version(conn)
+            if version == SCHEMA_VERSION:  # Another initializer finished first.
+                return path
+            if version == 2:
+                _upgrade_v2(conn)
+            elif version:
+                raise RuntimeError(_schema_message(version))
+            elif _has_application_tables(conn):
+                raise RuntimeError("Subtitle database contains an unversioned schema; rebuild it before use")
+            else:
+                _apply_schema(conn)
+                conn.execute(
+                    "INSERT INTO catalog_stats(singleton, updated_at) VALUES (1, ?)", (utc_now(),)
+                )
+            conn.executemany(
                 "INSERT OR REPLACE INTO sidecar_metadata(key, value) VALUES (?, ?)",
-                ("schema_version", str(SCHEMA_VERSION)),
-            )
-            conn.execute(
-                "INSERT OR REPLACE INTO sidecar_metadata(key, value) VALUES (?, ?)",
-                ("integration_contract_version", str(INTEGRATION_CONTRACT_VERSION)),
-            )
-            conn.execute(
-                """
-                INSERT OR IGNORE INTO catalog_stats(singleton, updated_at)
-                VALUES (1, ?)
-                """,
-                (now,),
+                (("schema_version", str(SCHEMA_VERSION)),
+                 ("integration_contract_version", str(INTEGRATION_CONTRACT_VERSION))),
             )
     finally:
         conn.close()
@@ -147,9 +193,7 @@ def database_status(db_path: Path | str) -> dict[str, Any]:
             "integrationContractVersion": contract_version,
         }
         if not compatible:
-            status["message"] = (
-                f"Alpha schema {schema_version} must be rebuilt for schema {SCHEMA_VERSION}"
-            )
+            status["message"] = _schema_message(schema_version)
             return status
         stats = conn.execute("SELECT * FROM catalog_stats WHERE singleton = 1").fetchone()
         if stats is None:
@@ -235,11 +279,11 @@ def validate_database(
                 """
                 SELECT COUNT(*)
                 FROM (
-                  SELECT DISTINCT t.service, t.media_id, r.content_sha256
+                  SELECT DISTINCT t.media_id, r.content_sha256
                   FROM subtitle_tracks t
                   JOIN subtitle_revisions r ON r.revision_id = t.current_revision_id
                   EXCEPT
-                  SELECT service, media_id, content_sha256
+                  SELECT media_id, content_sha256
                   FROM current_media_payloads
                 )
                 """
@@ -250,10 +294,10 @@ def validate_database(
                 """
                 SELECT COUNT(*)
                 FROM (
-                  SELECT service, media_id, content_sha256
+                  SELECT media_id, content_sha256
                   FROM current_media_payloads
                   EXCEPT
-                  SELECT DISTINCT t.service, t.media_id, r.content_sha256
+                  SELECT DISTINCT t.media_id, r.content_sha256
                   FROM subtitle_tracks t
                   JOIN subtitle_revisions r ON r.revision_id = t.current_revision_id
                 )
@@ -267,8 +311,7 @@ def validate_database(
                 FROM current_media_payloads m
                 JOIN subtitle_tracks t ON t.track_id = m.preferred_track_id
                 JOIN subtitle_revisions r ON r.revision_id = t.current_revision_id
-                WHERE t.service <> m.service
-                   OR t.media_id <> m.media_id
+                WHERE t.media_id <> m.media_id
                    OR r.content_sha256 <> m.content_sha256
                 """
             ).fetchone()[0]

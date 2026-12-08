@@ -33,7 +33,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Manage the standalone YT Subtitles catalog")
     parser.add_argument("--config", default=None, help="Path to yt_subtitles.config.json")
     subparsers = parser.add_subparsers(dest="command")
-    subparsers.add_parser("init", help="Create the configured alpha subtitle database")
+    subparsers.add_parser("init", help="Create or upgrade the configured subtitle database")
     subparsers.add_parser("status", help="Show configured database status")
     verify_parser = subparsers.add_parser("verify", help="Verify database projections and integrity")
     verify_parser.add_argument(

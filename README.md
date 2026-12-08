@@ -170,9 +170,10 @@ are skipped.
 the current video-to-payload search projection, and FTS row counts. Add
 `--full-payloads` to decompress and checksum every canonical source payload.
 
-The project is still local alpha. Schema changes replace `schema.sql` directly
-and require rebuilding the ignored database; migrations begin only when the
-project is ready to be published.
+After updating YTS, run `yt-subtitles init` against the existing configuration
+to upgrade the catalog in place. Schema 3 migrates published schema 2 without
+re-importing captions or rebuilding full-text search. YT Library does not run
+sidecar migrations.
 
 `yt_subtitles.config.json`, `yt_subtitles.sqlite3`, and the entire `samples/`
 and `transcripts/` directories are local-only. The latter two contain manual

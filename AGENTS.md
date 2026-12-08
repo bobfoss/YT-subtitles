@@ -11,9 +11,9 @@ standalone subtitle sidecar and first plugin for YT Library.
   out of Git. The entire `samples/` directory is private runtime input.
 - The project owns its database schema. YT Library must never initialize,
   upgrade, or write this database.
-- While the project remains local alpha and has not been pushed to GitHub,
-  change the schema directly and rebuild ignored databases from source captures.
-  Do not add migration machinery yet.
+- Provide and test data-preserving migrations from published schemas. Run
+  `yt-subtitles init` using the shared venv and the configured sidecar path.
+  Do not rebuild a published catalog from staging files.
 - Keep the plugin optional. Import, configuration, database, or runtime errors
   must not prevent YT Library from starting.
 - Treat YouTube video IDs and filenames as shell-hostile strings, including IDs

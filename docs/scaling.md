@@ -58,9 +58,9 @@ chunks, which is intentional: the catalog is idempotent, so re-running plans
 only the remaining changes. JSON output contains aggregate counters and capped
 examples rather than one result object per file.
 
-During local alpha development, schema changes rebuild a new ignored database
-from captures and verify it before atomic replacement. Migration support starts
-only when publication makes upgrade compatibility a real contract.
+The schema 2 to 3 upgrade copies only the three identity and mapping tables in
+one transaction. Compressed payloads, revisions, timed segments, and FTS pages
+stay in place; migration does not require old captures or a search rebuild.
 
 ## Search and read APIs
 
@@ -111,7 +111,7 @@ primitive:
 - host-owned per-video worker outcomes distinguishing found, no-track,
   unavailable, authentication failure, transient failure, and permanent
   failure;
-- resumable queueing by opaque service and media ID with bounded network
+- resumable queueing by YouTube video ID with bounded network
   concurrency;
 - no repeated fetching of terminal or recently checked states unless policy
   says they are stale;

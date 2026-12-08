@@ -94,6 +94,7 @@ class ImporterTests(unittest.TestCase):
             self.assertEqual(cues["cues"][1]["text"], "A searchable second cue.")
             results = search_subtitles(database, "searchable cue")
             self.assertEqual(results["total"], 1)
+            self.assertEqual(results["hits"][0]["source_track_key"], "en-orig")
             self.assertTrue(results["totalIsExact"])
             self.assertEqual({hit["video_id"] for hit in results["hits"]}, {"LdkPZ8nZBEY"})
             prefix_results = search_subtitles(database, "search")

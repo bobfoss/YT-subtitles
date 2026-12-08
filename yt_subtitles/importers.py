@@ -63,18 +63,11 @@ class SubtitleFilePlan:
     segment_count: int
 
     @property
-    def track_identity(self) -> tuple[str, str, str, str, str, str]:
-        return (
-            "youtube",
-            self.identity.video_id,
-            "file",
-            self.identity.track_key,
-            self.language_tag,
-            "unknown",
-        )
+    def track_identity(self) -> tuple[str, str, str, str]:
+        return (self.identity.video_id, "file", self.identity.track_key, self.language_tag)
 
     @property
-    def observation_identity(self) -> tuple[tuple[str, str, str, str, str, str], str]:
+    def observation_identity(self) -> tuple[tuple[str, str, str, str], str]:
         return (self.track_identity, self.content_sha256)
 
 
@@ -365,9 +358,9 @@ def _database_inventory(
     db_path: Path | str,
     plans: Sequence[SubtitleFilePlan],
 ) -> tuple[
-    set[tuple[str, str]],
     set[str],
-    dict[tuple[str, str, str, str, str, str], int],
+    set[str],
+    dict[tuple[str, str, str, str], int],
     set[tuple[int, str]],
 ]:
     path = Path(db_path).resolve()
@@ -380,40 +373,37 @@ def _database_inventory(
     content_hashes = sorted({plan.content_sha256 for plan in plans})
     conn = connect(path, read_only=True)
     try:
-        media: set[tuple[str, str]] = set()
-        tracks: dict[tuple[str, str, str, str, str, str], int] = {}
+        media: set[str] = set()
+        tracks: dict[tuple[str, str, str, str], int] = {}
         payloads: set[str] = set()
         revisions: set[tuple[int, str]] = set()
         for batch in _chunks(media_ids):
             placeholders = ",".join("?" for _ in batch)
             media.update(
-                (str(row["service"]), str(row["media_id"]))
+                str(row["media_id"])
                 for row in conn.execute(
                     f"""
-                    SELECT service, media_id
+                    SELECT media_id
                     FROM media_items
-                    WHERE service = 'youtube' AND media_id IN ({placeholders})
+                    WHERE media_id IN ({placeholders})
                     """,
                     list(batch),
                 )
             )
             for row in conn.execute(
                 f"""
-                SELECT track_id, service, media_id, source, source_track_key,
-                       language_tag, track_kind
+                SELECT track_id, media_id, source, source_track_key, language_tag
                 FROM subtitle_tracks
-                WHERE service = 'youtube' AND media_id IN ({placeholders})
+                WHERE media_id IN ({placeholders})
                 """,
                 list(batch),
             ):
                 tracks[
                     (
-                        str(row["service"]),
                         str(row["media_id"]),
                         str(row["source"]),
                         str(row["source_track_key"]),
                         str(row["language_tag"]),
-                        str(row["track_kind"]),
                     )
                 ] = int(row["track_id"])
         for batch in _chunks(content_hashes):
@@ -456,7 +446,7 @@ def _build_preflight_report(
     input_files: list[Path],
 ) -> dict[str, object]:
     observation_groups: dict[
-        tuple[tuple[str, str, str, str, str, str], str],
+        tuple[tuple[str, str, str, str], str],
         list[SubtitleFilePlan],
     ] = defaultdict(list)
     for plan in plans:
@@ -465,7 +455,7 @@ def _build_preflight_report(
     unique_payload_plans = {
         plan.content_sha256: plan for plan in unique_plans
     }
-    media_keys = {("youtube", plan.identity.video_id) for plan in unique_plans}
+    media_keys = {plan.identity.video_id for plan in unique_plans}
     track_keys = {plan.track_identity for plan in unique_plans}
     payload_keys = set(unique_payload_plans)
     revision_keys = {plan.observation_identity for plan in unique_plans}
@@ -572,12 +562,11 @@ def _write_prepared_subtitle_file(
 ) -> dict[str, object]:
     plan = prepared.plan
     identity = plan.identity
-    is_original = 1 if identity.track_key.casefold().endswith("-orig") else None
     media_inserted = (
         conn.execute(
             """
-            INSERT OR IGNORE INTO media_items(service, media_id, title_snapshot, updated_at)
-            VALUES ('youtube', ?, ?, ?)
+            INSERT OR IGNORE INTO media_items(media_id, title_snapshot, updated_at)
+            VALUES (?, ?, ?)
             """,
             (identity.video_id, identity.title, now),
         ).rowcount
@@ -590,7 +579,7 @@ def _write_prepared_subtitle_file(
                 """
                 UPDATE media_items
                 SET title_snapshot = ?, updated_at = ?
-                WHERE service = 'youtube' AND media_id = ? AND title_snapshot <> ?
+                WHERE media_id = ? AND title_snapshot <> ?
                 """,
                 (identity.title, now, identity.video_id, identity.title),
             ).rowcount
@@ -621,15 +610,13 @@ def _write_prepared_subtitle_file(
         conn.execute(
             """
             INSERT OR IGNORE INTO subtitle_tracks(
-              service, media_id, source, source_track_key, language_tag,
-              language_name, track_kind, is_original, created_at, updated_at
-            ) VALUES ('youtube', ?, 'file', ?, ?, '', 'unknown', ?, ?, ?)
+              media_id, source, source_track_key, language_tag, created_at, updated_at
+            ) VALUES (?, 'file', ?, ?, ?, ?)
             """,
             (
                 identity.video_id,
                 identity.track_key,
                 plan.language_tag,
-                is_original,
                 now,
                 now,
             ),
@@ -638,27 +625,17 @@ def _write_prepared_subtitle_file(
     )
     track_row = conn.execute(
         """
-        SELECT track_id, current_revision_id, is_original
+        SELECT track_id, current_revision_id
         FROM subtitle_tracks
-        WHERE service = 'youtube'
-          AND media_id = ?
+        WHERE media_id = ?
           AND source = 'file'
           AND source_track_key = ?
           AND language_tag = ?
-          AND track_kind = 'unknown'
         """,
         (identity.video_id, identity.track_key, plan.language_tag),
     ).fetchone()
     track_id = int(track_row["track_id"])
     track_metadata_updated = False
-    if not track_inserted and is_original is not None and track_row["is_original"] != is_original:
-        track_metadata_updated = (
-            conn.execute(
-                "UPDATE subtitle_tracks SET is_original = ?, updated_at = ? WHERE track_id = ?",
-                (is_original, now, track_id),
-            ).rowcount
-            == 1
-        )
     provenance = json.dumps(
         {
             "importer": identity.source_format,
@@ -758,25 +735,24 @@ def _refresh_current_media_payloads(
 ) -> None:
     for video_id in sorted(set(video_ids)):
         conn.execute(
-            "DELETE FROM current_media_payloads WHERE service = 'youtube' AND media_id = ?",
+            "DELETE FROM current_media_payloads WHERE media_id = ?",
             (video_id,),
         )
         conn.execute(
             """
             INSERT INTO current_media_payloads(
-              service, media_id, content_sha256, preferred_track_id
+              media_id, content_sha256, preferred_track_id
             )
-            SELECT t.service,
-                   t.media_id,
+            SELECT t.media_id,
                    r.content_sha256,
                    COALESCE(
-                     MIN(CASE WHEN t.is_original = 1 THEN t.track_id END),
+                     MIN(CASE WHEN t.source_track_key LIKE '%-orig' THEN t.track_id END),
                      MIN(t.track_id)
                    ) AS preferred_track_id
             FROM subtitle_tracks t
             JOIN subtitle_revisions r ON r.revision_id = t.current_revision_id
-            WHERE t.service = 'youtube' AND t.media_id = ?
-            GROUP BY t.service, t.media_id, r.content_sha256
+            WHERE t.media_id = ?
+            GROUP BY t.media_id, r.content_sha256
             """,
             (video_id,),
         )
@@ -877,7 +853,7 @@ def import_subtitle_files(
         raise SubtitleImportPreflightError(preflight)
     unique_plans: list[SubtitleFilePlan] = []
     skipped_duplicates: list[dict[str, object]] = []
-    seen: set[tuple[tuple[str, str, str, str, str, str], str]] = set()
+    seen: set[tuple[tuple[str, str, str, str], str]] = set()
     for plan in plans:
         if plan.observation_identity in seen:
             if len(skipped_duplicates) < MAX_REPORT_EXAMPLES:

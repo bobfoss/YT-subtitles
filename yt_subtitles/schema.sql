@@ -1,5 +1,3 @@
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS sidecar_metadata (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -19,11 +17,10 @@ CREATE TABLE IF NOT EXISTS catalog_stats (
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS media_items (
-  service TEXT NOT NULL,
   media_id TEXT NOT NULL,
   title_snapshot TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL,
-  PRIMARY KEY (service, media_id)
+  PRIMARY KEY (media_id)
 ) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS subtitle_payloads (
@@ -43,27 +40,16 @@ CREATE TABLE IF NOT EXISTS subtitle_payloads (
 
 CREATE TABLE IF NOT EXISTS subtitle_tracks (
   track_id INTEGER PRIMARY KEY,
-  service TEXT NOT NULL,
   media_id TEXT NOT NULL,
   source TEXT NOT NULL,
   source_track_key TEXT NOT NULL DEFAULT '',
   language_tag TEXT NOT NULL DEFAULT '',
-  language_name TEXT NOT NULL DEFAULT '',
-  track_kind TEXT NOT NULL DEFAULT 'unknown',
-  is_original INTEGER CHECK (is_original IN (0, 1) OR is_original IS NULL),
   current_revision_id INTEGER,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  UNIQUE (
-    service,
-    media_id,
-    source,
-    source_track_key,
-    language_tag,
-    track_kind
-  ),
-  FOREIGN KEY (service, media_id)
-    REFERENCES media_items(service, media_id)
+  UNIQUE (media_id, source, source_track_key, language_tag),
+  FOREIGN KEY (media_id)
+    REFERENCES media_items(media_id)
     ON DELETE CASCADE,
   FOREIGN KEY (current_revision_id)
     REFERENCES subtitle_revisions(revision_id)
@@ -85,13 +71,12 @@ CREATE TABLE IF NOT EXISTS subtitle_revisions (
 );
 
 CREATE TABLE IF NOT EXISTS current_media_payloads (
-  service TEXT NOT NULL,
   media_id TEXT NOT NULL,
   content_sha256 TEXT NOT NULL,
   preferred_track_id INTEGER NOT NULL,
-  PRIMARY KEY (service, media_id, content_sha256),
-  FOREIGN KEY (service, media_id)
-    REFERENCES media_items(service, media_id)
+  PRIMARY KEY (media_id, content_sha256),
+  FOREIGN KEY (media_id)
+    REFERENCES media_items(media_id)
     ON DELETE CASCADE,
   FOREIGN KEY (content_sha256)
     REFERENCES subtitle_payloads(content_sha256)
@@ -142,4 +127,4 @@ END;
 CREATE INDEX IF NOT EXISTS idx_subtitle_revisions_payload
   ON subtitle_revisions(content_sha256);
 CREATE INDEX IF NOT EXISTS idx_current_media_payloads_payload
-  ON current_media_payloads(content_sha256, service, media_id);
+  ON current_media_payloads(content_sha256, media_id);

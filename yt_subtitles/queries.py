@@ -59,12 +59,10 @@ def list_video_projections(db_path: Path | str) -> dict[str, dict[str, str]]:
                 SELECT mi.media_id AS video_id,
                        mi.title_snapshot AS title
                 FROM media_items mi
-                WHERE mi.service = 'youtube'
-                  AND EXISTS (
+                WHERE EXISTS (
                     SELECT 1
                     FROM current_media_payloads current
-                    WHERE current.service = mi.service
-                      AND current.media_id = mi.media_id
+                    WHERE current.media_id = mi.media_id
                   )
                 ORDER BY mi.media_id
                 """
@@ -80,14 +78,10 @@ def list_video_tracks(db_path: Path | str, video_id: str) -> dict[str, Any]:
         rows = conn.execute(
             """
             SELECT t.track_id,
-                   t.service,
                    t.media_id AS video_id,
                    t.source,
                    t.source_track_key,
                    t.language_tag,
-                   t.language_name,
-                   t.track_kind,
-                   t.is_original,
                    r.revision_id,
                    r.captured_at,
                    r.source_filename,
@@ -102,15 +96,14 @@ def list_video_tracks(db_path: Path | str, video_id: str) -> dict[str, Any]:
                    EXISTS (
                      SELECT 1
                      FROM current_media_payloads current
-                     WHERE current.service = t.service
-                       AND current.media_id = t.media_id
+                     WHERE current.media_id = t.media_id
                        AND current.content_sha256 = p.content_sha256
                        AND current.preferred_track_id = t.track_id
                    ) AS is_preferred
             FROM subtitle_tracks t
             JOIN subtitle_revisions r ON r.revision_id = t.current_revision_id
             JOIN subtitle_payloads p ON p.content_sha256 = r.content_sha256
-            WHERE t.service = 'youtube' AND t.media_id = ?
+            WHERE t.media_id = ?
             ORDER BY t.language_tag, t.source_track_key, t.track_id
             """,
             (video_id,),
@@ -152,7 +145,7 @@ def list_video_availability(
             f"""
             SELECT media_id, COUNT(*) AS payload_count
             FROM current_media_payloads
-            WHERE service = 'youtube' AND media_id IN ({placeholders})
+            WHERE media_id IN ({placeholders})
             GROUP BY media_id
             """,
             ordered_ids,
@@ -164,8 +157,7 @@ def list_video_availability(
             f"""
             SELECT media_id, COUNT(*) AS track_count
             FROM subtitle_tracks
-            WHERE service = 'youtube'
-              AND current_revision_id IS NOT NULL
+            WHERE current_revision_id IS NOT NULL
               AND media_id IN ({placeholders})
             GROUP BY media_id
             """,
@@ -199,7 +191,6 @@ def list_subtitle_video_ids(db_path: Path | str) -> frozenset[str]:
                 """
                 SELECT DISTINCT media_id
                 FROM current_media_payloads
-                WHERE service = 'youtube'
                 """
             )
         )
@@ -228,7 +219,6 @@ def search_subtitle_video_ids(
                 JOIN current_media_payloads m
                   ON m.content_sha256 = s.content_sha256
                 WHERE subtitle_search_fts MATCH ?
-                  AND m.service = 'youtube'
                 """,
                 (match_query,),
             )
@@ -264,7 +254,6 @@ def list_video_search_matches(
             JOIN current_media_payloads m
               ON m.content_sha256 = s.content_sha256
             WHERE subtitle_search_fts MATCH ?
-              AND m.service = 'youtube'
               AND m.media_id IN ({placeholders})
             GROUP BY m.media_id
             """,
@@ -280,8 +269,6 @@ def list_video_search_matches(
                    t.track_id,
                    t.source_track_key,
                    t.language_tag,
-                   t.track_kind,
-                   t.is_original,
                    s.start_ms,
                    s.end_ms,
                    snippet(subtitle_search_fts, 0, '<mark>', '</mark>', '…', 24) AS snippet
@@ -292,7 +279,6 @@ def list_video_search_matches(
               ON m.content_sha256 = s.content_sha256
             JOIN subtitle_tracks t ON t.track_id = m.preferred_track_id
             WHERE subtitle_search_fts MATCH ?
-              AND m.service = 'youtube'
               AND s.segment_id IN ({segment_placeholders})
             ORDER BY m.media_id, s.start_ms, t.track_id
             """,
@@ -396,7 +382,7 @@ def list_clip_search_matches(
                 f"""
                 SELECT DISTINCT media_id
                 FROM current_media_payloads
-                WHERE service = 'youtube' AND media_id IN ({placeholders})
+                WHERE media_id IN ({placeholders})
                 """,
                 source_ids,
             )
@@ -416,9 +402,7 @@ def list_clip_search_matches(
                    m.content_sha256,
                    t.track_id,
                    t.source_track_key,
-                   t.language_tag,
-                   t.track_kind,
-                   t.is_original
+                   t.language_tag
             FROM subtitle_search_fts
             JOIN subtitle_search_segments s
               ON s.segment_id = subtitle_search_fts.rowid
@@ -426,7 +410,6 @@ def list_clip_search_matches(
               ON m.content_sha256 = s.content_sha256
             JOIN subtitle_tracks t ON t.track_id = m.preferred_track_id
             WHERE subtitle_search_fts MATCH ?
-              AND m.service = 'youtube'
               AND m.media_id IN ({placeholders})
             ORDER BY m.media_id, t.track_id
             """,
@@ -463,8 +446,6 @@ def list_clip_search_matches(
                 "track_id": row["track_id"],
                 "source_track_key": row["source_track_key"],
                 "language_tag": row["language_tag"],
-                "track_kind": row["track_kind"],
-                "is_original": row["is_original"],
                 "start_ms": max(clip["start_ms"], int(bounded_cues[0]["startMs"])),
                 "end_ms": min(clip["end_ms"], int(bounded_cues[-1]["endMs"])),
                 "snippet": _highlight_bounded_text(bounded_text, query),
@@ -538,14 +519,11 @@ def load_track_cues(
             SELECT t.track_id,
                    t.source_track_key,
                    t.language_tag,
-                   t.language_name,
-                   t.track_kind,
-                   t.is_original,
                    r.captured_at,
                    r.content_sha256
             FROM subtitle_tracks t
             JOIN subtitle_revisions r ON r.revision_id = t.current_revision_id
-            WHERE t.service = 'youtube' AND t.media_id = ? AND t.track_id = ?
+            WHERE t.media_id = ? AND t.track_id = ?
             """,
             (video_id, track_id),
         ).fetchone()
@@ -573,9 +551,6 @@ def load_track_cues(
         "trackId": int(row["track_id"]),
         "sourceTrackKey": str(row["source_track_key"]),
         "languageTag": str(row["language_tag"]),
-        "languageName": str(row["language_name"]),
-        "trackKind": str(row["track_kind"]),
-        "isOriginal": bool(row["is_original"]),
         "capturedAt": str(row["captured_at"]),
         "contentSha256": str(row["content_sha256"]),
         "total": total,
@@ -617,14 +592,11 @@ def search_track_segments(
             SELECT t.track_id,
                    t.source_track_key,
                    t.language_tag,
-                   t.language_name,
-                   t.track_kind,
-                   t.is_original,
                    r.captured_at,
                    r.content_sha256
             FROM subtitle_tracks t
             JOIN subtitle_revisions r ON r.revision_id = t.current_revision_id
-            WHERE t.service = 'youtube' AND t.media_id = ? AND t.track_id = ?
+            WHERE t.media_id = ? AND t.track_id = ?
             """,
             (video_id, track_id),
         ).fetchone()
@@ -728,9 +700,6 @@ def search_track_segments(
         "trackId": int(track["track_id"]),
         "sourceTrackKey": str(track["source_track_key"]),
         "languageTag": str(track["language_tag"]),
-        "languageName": str(track["language_name"]),
-        "trackKind": str(track["track_kind"]),
-        "isOriginal": bool(track["is_original"]),
         "capturedAt": str(track["captured_at"]),
         "contentSha256": str(track["content_sha256"]),
         "query": query,
@@ -761,12 +730,10 @@ def search_subtitles(
                     """
                     SELECT COUNT(*)
                     FROM media_items mi
-                    WHERE mi.service = 'youtube'
-                      AND EXISTS (
+                    WHERE EXISTS (
                         SELECT 1
                         FROM current_media_payloads current
-                        WHERE current.service = mi.service
-                          AND current.media_id = mi.media_id
+                        WHERE current.media_id = mi.media_id
                       )
                     """
                 ).fetchone()[0]
@@ -777,12 +744,10 @@ def search_subtitles(
                        mi.title_snapshot AS media_title,
                        1 AS catalog_item
                 FROM media_items mi
-                WHERE mi.service = 'youtube'
-                  AND EXISTS (
+                WHERE EXISTS (
                     SELECT 1
                     FROM current_media_payloads current
-                    WHERE current.service = mi.service
-                      AND current.media_id = mi.media_id
+                    WHERE current.media_id = mi.media_id
                   )
                 ORDER BY CASE WHEN mi.title_snapshot = '' THEN 1 ELSE 0 END,
                          mi.title_snapshot COLLATE NOCASE,
@@ -830,8 +795,6 @@ def search_subtitles(
                    t.track_id,
                    t.source_track_key,
                    t.language_tag,
-                   t.track_kind,
-                   t.is_original,
                    s.start_ms,
                    s.end_ms,
                    snippet(subtitle_search_fts, 0, '<mark>', '</mark>', '…', 24) AS snippet,
@@ -842,7 +805,7 @@ def search_subtitles(
             JOIN current_media_payloads m
               ON m.content_sha256 = s.content_sha256
             JOIN media_items mi
-              ON mi.service = m.service AND mi.media_id = m.media_id
+              ON mi.media_id = m.media_id
             JOIN subtitle_tracks t ON t.track_id = m.preferred_track_id
             WHERE subtitle_search_fts MATCH ?
             ORDER BY rank, m.media_id, s.start_ms, t.track_id
