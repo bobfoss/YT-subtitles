@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 from .database import connect
 from .importers import parse_ttml
 from .payloads import decompress_payload
+from .track_labels import transcript_presentation
 
 
 SEARCH_TOKEN = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*", re.UNICODE)
@@ -89,6 +91,7 @@ def list_video_tracks(db_path: Path | str, video_id: str) -> dict[str, Any]:
                    r.revision_id,
                    r.captured_at,
                    r.source_filename,
+                   r.provenance_json,
                    p.content_sha256,
                    p.source_format,
                    p.compression,
@@ -112,7 +115,14 @@ def list_video_tracks(db_path: Path | str, video_id: str) -> dict[str, Any]:
             """,
             (video_id,),
         ).fetchall()
-        return {"videoId": video_id, "tracks": [dict(row) for row in rows]}
+        tracks = []
+        for row in rows:
+            track = dict(row)
+            identity = json.loads(track.pop("provenance_json")).get("caption") or {}
+            rank, track["display_label"] = transcript_presentation(track, identity)
+            tracks.append((rank, track))
+        tracks.sort(key=lambda item: item[0])
+        return {"videoId": video_id, "tracks": [track for _, track in tracks]}
     finally:
         conn.close()
 

@@ -568,6 +568,7 @@ def _write_prepared_subtitle_file(
     prepared: PreparedSubtitleFile,
     *,
     now: str,
+    caption_identity: dict[str, str] | None = None,
 ) -> dict[str, object]:
     plan = prepared.plan
     identity = plan.identity
@@ -659,7 +660,11 @@ def _write_prepared_subtitle_file(
             == 1
         )
     provenance = json.dumps(
-        {"importer": identity.source_format, "trackKey": identity.track_key},
+        {
+            "importer": identity.source_format,
+            "trackKey": identity.track_key,
+            **({"caption": caption_identity} if caption_identity else {}),
+        },
         sort_keys=True,
         separators=(",", ":"),
     )
@@ -690,6 +695,14 @@ def _write_prepared_subtitle_file(
             (track_id, plan.content_sha256),
         ).fetchone()[0]
     )
+    if caption_identity and not revision_inserted:
+        # A fetch can identify a previous file-only capture; a file import cannot erase it.
+        caption_json = json.dumps(caption_identity, sort_keys=True)
+        track_metadata_updated |= conn.execute(
+            "UPDATE subtitle_revisions SET provenance_json = json_set(provenance_json, '$.caption', json(?)) "
+            "WHERE revision_id = ? AND json_extract(provenance_json, '$.caption') IS NOT json(?)",
+            (caption_json, revision_id, caption_json),
+        ).rowcount == 1
     current_revision_updated = (
         conn.execute(
             """
@@ -821,14 +834,16 @@ def _result_changed(result: dict[str, object]) -> bool:
     )
 
 
-def import_subtitle_file(db_path: Path | str, subtitle_path: Path | str) -> dict[str, object]:
+def import_subtitle_file(
+    db_path: Path | str, subtitle_path: Path | str, *, caption_identity: dict[str, str] | None = None,
+) -> dict[str, object]:
     prepared = _prepare_subtitle_file(subtitle_path)
     initialize_database(db_path)
     conn = connect(db_path)
     try:
         now = utc_now()
         with conn:
-            result = _write_prepared_subtitle_file(conn, prepared, now=now)
+            result = _write_prepared_subtitle_file(conn, prepared, now=now, caption_identity=caption_identity)
             if _result_changed(result):
                 _refresh_current_media_payloads(conn, [prepared.plan.identity.video_id])
             delta = ImportDelta()

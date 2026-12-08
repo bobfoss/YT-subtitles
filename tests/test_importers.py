@@ -111,6 +111,30 @@ class ImporterTests(unittest.TestCase):
             self.assertTrue(verification["ok"])
             self.assertEqual(verification["payloadsVerified"], 1)
 
+    def test_transcript_order_and_labels_for_file_imports_and_refetch(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            database = root / "subtitles.sqlite3"
+            def capture(key, text):
+                path = root / f"Example [LdkPZ8nZBEY].{key}.ttml"
+                path.write_bytes(TTML.replace(b"Resistance", text))
+                import_subtitle_file(database, path)
+                return path
+            capture("en-orig", b"Same")
+            capture("en-en", b"Same")
+            fallback = capture("en", b"Different")
+            def tracks():
+                return list_video_tracks(database, "LdkPZ8nZBEY")["tracks"]
+            rows = tracks()
+            self.assertEqual([r["display_label"] for r in rows],
+                             ["English", "English (auto-generated)", "English (type unknown)"])
+            self.assertEqual(rows[0]["content_sha256"], rows[1]["content_sha256"])
+            evidence = {"kind": "translated", "label": "English (translated from uk)"}
+            self.assertTrue(import_subtitle_file(database, fallback, caption_identity=evidence)["trackUpdated"])
+            self.assertFalse(import_subtitle_file(database, fallback, caption_identity=evidence)["trackUpdated"])
+            import_subtitle_file(database, fallback)
+            self.assertEqual(tracks()[-1]["display_label"], evidence["label"])
+
     def test_preflight_reports_deduplication_without_writing(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)

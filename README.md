@@ -66,8 +66,9 @@ not create or use a YTS-local `.venv`.
 
 `fetch` accepts only direct YouTube video IDs and direct video URLs; it never
 uses search fallback and it disables playlist expansion. It downloads no video
-or audio. By default it downloads at most one English TTML track per video:
-`en-orig` if offered, otherwise `en`. It stages downloads under the ignored
+or audio. By default it fetches plain English captions and the original English
+auto-captions (`en-orig`) when offered, without also fetching their aliases.
+If neither is offered, ordinary automatic `en` is the fallback. It stages downloads under the ignored
 `transcripts/` directory sharded by the first two video-ID characters, and
 immediately sends each file through the same idempotent importer used by
 `import-files`. A normal fetch removes its newly created staging files after
@@ -82,7 +83,7 @@ every returned track imports successfully; `--no-import` retains them.
 & $python -m yt_subtitles.cli fetch LdkPZ8nZBEY --cookies "..\YT Library\YT cookies.txt" --proxy socks5h://127.0.0.1:1080
 ```
 
-Explicit `--language` patterns override the one-track default; repeat the option
+Explicit `--language` patterns override the English selection policy; repeat the option
 to request multiple languages. `--output`,
 `--cookies`, and `--proxy` override `download_directory`, `youtube_cookies`,
 and `proxy` in `yt_subtitles.config.json`. The configured cookie export is
@@ -93,7 +94,10 @@ per-video status: `found`, `no_track`, `unavailable`,
 The package installs yt-dlp's `curl-cffi` extra so caption requests can use an
 available browser-impersonation transport when YouTube asks for one.
 
-The default considers both creator-provided and automatic tracks. It chooses
+The video and clip transcript picker prefers plain **English** over **English
+(auto-generated)**, and shows byte-identical captures only once. Older captures
+use unambiguous source keys where available; a bare historical `en` does not
+establish whether a track was manual, automatic, or translated. The downloader chooses
 from the video's advertised tracks before downloading: `en` can be a translation,
 so a failed `en-orig` download does not trigger a second request for `en`.
 Fetched TTML files are staging artifacts: after every track imports successfully, YTS removes all

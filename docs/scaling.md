@@ -94,8 +94,9 @@ video IDs or video URLs per synchronous call. It uses yt-dlp to retrieve TTML
 without video or audio, keeps network work outside database transactions,
 protects configured cookie exports with disposable working copies, classifies
 per-video outcomes, and sends successful files through the same idempotent
-ingestion boundary as directory imports. It defaults to at most one caption
-download per video (`en-orig`, otherwise `en`) without a second metadata fetch, and
+ingestion boundary as directory imports. It defaults to at most two caption
+downloads per video (native manual English and original English ASR, or ordinary
+automatic `en` if neither exists) without a second metadata fetch, and
 supports explicit yt-dlp language patterns, manual-only, automatic-only,
 download-only, cookies, and proxy overrides. Normal imported captures are
 temporary staging files and are deleted once every fetched track is stored in

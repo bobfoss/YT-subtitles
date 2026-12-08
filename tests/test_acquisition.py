@@ -16,6 +16,7 @@ from yt_subtitles.acquisition import (
     retrieve_subtitles,
 )
 from yt_subtitles.cli import build_parser
+from yt_subtitles.queries import list_video_tracks
 
 
 TTML = b"""<?xml version="1.0" encoding="utf-8"?>
@@ -231,7 +232,11 @@ class AcquisitionTests(unittest.TestCase):
         manual = {"en": track("manual-en")}
         auto = {"en": track("auto-en"), "en-orig": track("original")}
         cases = (
-            ("both", manual, auto, {}, ["original"]),
+            ("both", manual, auto, {}, ["manual-en", "original"]),
+            ("same-language alias", manual, {**auto, "en-en": track("manual-en")}, {}, ["manual-en", "original"]),
+            ("same URL for both", manual, {"en-orig": track("manual-en")}, {}, ["manual-en"]),
+            ("manual and translated fallback", manual, {"en": track("auto-en")}, {}, ["manual-en"]),
+            ("regional manual", {"en-GB": track("regional")}, auto, {}, ["regional", "original"]),
             ("only original", {}, {"en-orig": track("original")}, {}, ["original"]),
             ("ordinary English only", {}, {"en": track("auto-en")}, {}, ["auto-en"]),
             ("manual only", manual, auto, {"include_automatic": False}, ["manual-en"]),
@@ -239,7 +244,7 @@ class AcquisitionTests(unittest.TestCase):
             ("no eligible language", {}, {"en-GB": track("regional")}, {}, []),
             ("original not in TTML", manual, {"en-orig": track("original", "vtt")}, {}, ["manual-en"]),
             ("explicit languages", manual, auto, {"languages": ["en", "en-orig"]}, ["manual-en", "original"]),
-            ("rate limited", manual, auto, {}, ["original"]),
+            ("rate limited", manual, auto, {}, ["manual-en"]),
         )
         for label, subtitles, automatic, options, expected in cases:
             with self.subTest(label=label), tempfile.TemporaryDirectory() as folder:
@@ -257,27 +262,31 @@ class AcquisitionTests(unittest.TestCase):
                     requested.append(info["url"].rsplit("/", 1)[-1])
                     if label == "rate limited":
                         raise DownloadError("HTTP Error 429: Too Many Requests")
-                    Path(filename).write_bytes(TTML)
+                    Path(filename).write_bytes(TTML.replace(b"Fetched cue", info["url"].rsplit("/", 1)[-1].encode()))
                     return True, True
 
                 with (
                     patch.object(YoutubeDL, "extract_info", autospec=True, side_effect=extract) as extract_info,
                     patch.object(YoutubeDL, "dl", autospec=True, side_effect=download_caption),
                 ):
-                    result = retrieve_subtitles(
-                        Path(folder) / "unused.sqlite3", ["abcdefghijk"],
-                        output_directory=folder, import_downloads=False, **options,
-                    )
+                    database = Path(folder) / "captions.sqlite3"
+                    result = retrieve_subtitles(database, ["abcdefghijk"], output_directory=folder, **options)
                 extract_info.assert_called_once()
                 self.assertEqual(requested, expected)
                 target = result["targets"][0]
                 if label == "rate limited":
                     self.assertEqual(target["status"], "transient_failure")
-                    self.assertIn("en-orig", target["failureDetail"])
+                    self.assertIn("the en subtitle track", target["failureDetail"])
                     self.assertEqual(target["subtitleFileCount"], 0)
                 else:
                     self.assertEqual(target["status"], "found" if expected else "no_track")
                     self.assertEqual(target["subtitleFileCount"], len(expected))
+                    if label == "same-language alias":
+                        self.assertEqual(target["subtitleLanguages"], ["en-en", "en-orig"])
+                    if label in {"both", "same-language alias"}:
+                        tracks = list_video_tracks(database, "abcdefghijk")["tracks"]
+                        self.assertEqual([t["display_label"] for t in tracks], ["English", "English (auto-generated)"])
+                        self.assertNotEqual(tracks[0]["content_sha256"], tracks[1]["content_sha256"])
 
     def test_retrieve_download_only_keeps_capture_files(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

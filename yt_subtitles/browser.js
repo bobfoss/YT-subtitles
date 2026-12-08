@@ -124,24 +124,14 @@
     return { kindLabel: 'Subtitle', summary };
   }
 
-  function preferredTracks(tracks) {
-    const preferred = tracks.filter(track => Number(track.is_preferred || 0) === 1);
-    const candidates = preferred.length ? preferred : tracks;
+  function distinctTranscriptTracks(tracks) {
     const seenPayloads = new Set();
-    return candidates.filter(track => {
+    return tracks.filter(track => {
       const contentHash = String(track.content_sha256 || track.track_id || '');
       if (seenPayloads.has(contentHash)) return false;
       seenPayloads.add(contentHash);
       return true;
     });
-  }
-
-  function trackLabel(track) {
-    const language = track.language_name || track.language_tag || 'Unknown language';
-    const kind = track.track_kind && track.track_kind !== 'unknown'
-      ? ` · ${track.track_kind}`
-      : '';
-    return `${language}${kind}`;
   }
 
   function cueRow(videoId, cue, host, highlight = false) {
@@ -265,7 +255,7 @@
   async function renderVideoPanel(videoId, host, options = {}) {
     if (!host.supports('video_subtitle_cues')) return null;
     const payload = await host.requestJson(`videos/${encodeURIComponent(videoId)}/tracks`);
-    const tracks = preferredTracks(payload.tracks || []);
+    const tracks = distinctTranscriptTracks(payload.tracks || []);
     if (!tracks.length) return null;
     const escapeHtml = host.ui.escapeHtml;
     const panel = document.createElement('article');
@@ -280,9 +270,9 @@
     const contentId = `subtitle-content-${panelId.replace(/[^A-Za-z0-9_-]/g, '-')}`;
     const controls = tracks.length > 1
       ? `<label>Track <select data-subtitle-track>${tracks.map(track => (
-          `<option value="${Number(track.track_id)}">${escapeHtml(trackLabel(track))}</option>`
+          `<option value="${Number(track.track_id)}">${escapeHtml(track.display_label)}</option>`
         )).join('')}</select></label>`
-      : `<span>${escapeHtml(trackLabel(tracks[0]))}</span>`;
+      : `<span>${escapeHtml(tracks[0].display_label)}</span>`;
     panel.innerHTML = `
       <div class="subtitle-panel-heading">
         <div>

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .importers import import_subtitle_file
+from .track_labels import downloaded_caption_identity
 
 
 YOUTUBE_VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -133,9 +134,9 @@ class _YtdlpLogger:
         self.warning(message)
 
 
-def _load_youtube_dl_class(*, prefer_original_english: bool) -> type[Any]:
+def _load_youtube_dl_class(*, default_english: bool) -> type[Any]:
     try:
-        if prefer_original_english:
+        if default_english:
             from .downloader import EnglishSubtitleDL
 
             return EnglishSubtitleDL
@@ -252,7 +253,7 @@ def retrieve_subtitles(
         path.resolve() for path in output_path.rglob("*.ttml") if path.is_file()
     }
     logger = _YtdlpLogger(on_rate_limit)
-    YoutubeDL = _load_youtube_dl_class(prefer_original_english=normalized_languages is None)
+    YoutubeDL = _load_youtube_dl_class(default_english=normalized_languages is None)
     target_results: list[dict[str, Any]] = []
     all_subtitle_files: list[Path] = []
     imported_file_count = 0
@@ -278,6 +279,9 @@ def retrieve_subtitles(
         }
         if normalized_languages:
             options["subtitleslangs"] = list(normalized_languages)
+        else:
+            # EnglishSubtitleDL narrows the available maps; request all of that shortlist.
+            options["allsubtitles"] = True
         if proxy_url.strip():
             options["proxy"] = proxy_url.strip()
         with YoutubeDL(options) as ydl:
@@ -313,7 +317,9 @@ def retrieve_subtitles(
                     if status == "found" and import_downloads:
                         try:
                             for path in ttml_files:
-                                import_result = import_subtitle_file(db_path, path)
+                                import_result = import_subtitle_file(
+                                    db_path, path, caption_identity=downloaded_caption_identity(info, path)
+                                )
                                 imported_file_count += 1
                                 if any(
                                     bool(import_result.get(key))

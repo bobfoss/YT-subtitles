@@ -112,9 +112,12 @@ removing the plugin prevents its assets from loading and leaves normal YT
 Library queries and presentation unchanged.
 The acquisition primitive uses yt-dlp for bounded, synchronous, direct-video
 TTML retrieval and sends successful staging files through the existing
-idempotent importer. During the same extraction it picks at most one eligible
-English TTML track per video: `en-orig` first, `en` only if the original is not
-offered. A download error is not evidence of an absent track. Explicit CLI
+idempotent importer. In the same extraction it selects native manual English
+and original English ASR if offered, falling back to ordinary automatic `en`
+only if neither is available. The import saves the caption name and type, not
+signed URLs, in the revision provenance. The transcript picker defaults to
+plain English and collapses identical payloads after ranking the labels.
+A download error is not evidence of an absent track. Explicit CLI
 language patterns bypass this default. Once all returned tracks are stored, YTS
 removes the new staging files. The `fetch` plugin worker plans that primitive as one task per
 video in YT Library's persistent queue. YT Library owns queue state, lifecycle
