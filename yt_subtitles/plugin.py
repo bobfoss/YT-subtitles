@@ -38,6 +38,7 @@ from .queries import (
 
 RECENT_VIDEO_WINDOW = timedelta(days=7)
 RECENT_NO_TRACK_RETRY = timedelta(days=1)
+RECENT_LIVESTREAM_NO_TRACK_RETRY = timedelta(hours=6)
 
 
 def _utc_datetime(value: Any, *, require_timezone: bool = False) -> datetime | None:
@@ -287,11 +288,10 @@ class YTSubtitlesPlugin:
         latest_outcomes = context.latest_worker_outcomes(
             "fetch", scope=language, include_unscoped=language == DEFAULT_LANGUAGE, **outcome_options,
         )
-        recent_reference = {
-            video_id: reference
+        videos_by_id = {
+            video_id: video
             for video in library_videos
             if (video_id := str(video.get("video_id") or "").strip())
-            and (reference := _recent_video_reference(video)) is not None
         }
 
         def due_without_track(video_id: str) -> bool:
@@ -299,7 +299,8 @@ class YTSubtitlesPlugin:
                 return True
             outcome = latest_outcomes.get(video_id) or {}
             outcome_name = str(outcome.get("outcome") or "")
-            reference = recent_reference.get(video_id)
+            video = videos_by_id.get(video_id, {})
+            reference = _recent_video_reference(video)
             fresh = reference is not None and timedelta(0) <= now - reference <= RECENT_VIDEO_WINDOW
             if recent_retry and (outcome_name != "no_track" or not fresh):
                 return False
@@ -313,8 +314,13 @@ class YTSubtitlesPlugin:
             if checked_at is None:
                 return not recent_retry
             cutoff = default_cutoff
-            if outcome_name == "no_track" and fresh:
-                cutoff = max(default_cutoff, now - RECENT_NO_TRACK_RETRY)
+            if outcome_name == "no_track" and fresh and reference is not None:
+                interval = RECENT_NO_TRACK_RETRY
+                if video.get("video_type") == "livestream":
+                    interval = RECENT_LIVESTREAM_NO_TRACK_RETRY
+                    # Checks made while live cannot use up the post-broadcast cooldown.
+                    checked_at = max(checked_at, reference)
+                cutoff = max(default_cutoff, now - interval)
             return checked_at <= cutoff
 
         if requested_clip_ids is not None:

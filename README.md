@@ -122,9 +122,11 @@ The worker reports an HTTP 429 warning or error from yt-dlp as soon as it
 arrives so the host can pause the queue and retain the subtitle task for retry.
 The subtitle files and catalog remain wholly owned by YT Subtitles. Automatic
 planning retries `no_track` after one day within seven days of upload for
-ordinary videos, or seven days after the known end for livestreams. A livestream
-without a known end does not use the upload date as a substitute. Beyond that
-window, and for unavailable or permanent-failure outcomes, automatic planning
+ordinary videos. Within seven days after a livestream ends, it retries after
+six hours from the last missing-track check or the broadcast end, whichever
+is later. A livestream without a known end does not use its upload date as a
+substitute. Beyond the recent window, and for unavailable or permanent-failure
+outcomes, automatic planning
 uses `acquisition_stale_days`. Explicit manual planning
 bypasses these negative-result cooldowns. Set `worker_max_in_flight` to bound
 this plugin's own concurrency. `hook_library_update` is false by default;

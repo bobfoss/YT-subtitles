@@ -478,7 +478,7 @@ class PluginTests(unittest.TestCase):
             plugin = create_plugin()
             plugin.start(FakeContext(root, config))
             ids = ("due________", "too_soon___", "old_end____", "unknown_end", "not_checked",
-                   "unavailable", "LdkPZ8nZBEY", "regular____")
+                   "unavailable", "LdkPZ8nZBEY", "live_miss__", "live_due___", "regular____", "regular_new")
             videos = [
                 {"video_id": video_id, "video_type": "livestream", "broadcast_status": "ended",
                  "broadcast_ended_at": (now - timedelta(days=2)).isoformat(), "upload_date": "2026-10-01"}
@@ -486,27 +486,34 @@ class PluginTests(unittest.TestCase):
             ]
             videos[2].update(broadcast_ended_at="2026-11-29T12:00:00Z", upload_date="2026-12-08")
             videos[3].update(broadcast_ended_at=None, upload_date="2026-12-08")
-            videos[-1].update(video_type="video", upload_date="2026-12-08")
+            videos[7]["broadcast_ended_at"] = (now - timedelta(hours=5, minutes=59)).isoformat()
+            videos[8]["broadcast_ended_at"] = (now - timedelta(hours=6)).isoformat()
+            for video in videos[-2:]:
+                video.update(video_type="video", upload_date="2026-12-08")
             context = Mock()
             context.library_videos.return_value = videos
-            context.recently_ended_videos.return_value = videos[:-1]
+            context.recently_ended_videos.return_value = videos[:-2]
             context.latest_worker_outcomes.return_value = {
-                video_id: {"outcome": "no_track", "finished_at": (now - timedelta(days=1)).isoformat()}
+                video_id: {"outcome": "no_track", "finished_at": (now - timedelta(hours=6)).isoformat()}
                 for video_id in ids if video_id != "not_checked"
             }
-            context.latest_worker_outcomes.return_value["too_soon___"]["finished_at"] = (now - timedelta(hours=23)).isoformat()
-            context.latest_worker_outcomes.return_value["unavailable"]["outcome"] = "unavailable"
+            outcomes = context.latest_worker_outcomes.return_value
+            outcomes["too_soon___"]["finished_at"] = (now - timedelta(hours=5, minutes=59)).isoformat()
+            outcomes["unavailable"]["outcome"] = "unavailable"
+            for video_id in ("live_miss__", "live_due___", "regular____"):
+                outcomes[video_id]["finished_at"] = (now - timedelta(days=1)).isoformat()
             with patch("yt_subtitles.plugin.datetime", wraps=datetime) as clock:
                 clock.now.return_value = now
                 periodic = list(plugin.plan_worker("fetch", context, {"hook": "recent_broadcast_retry"}))
                 context.latest_worker_outcomes.assert_called_with(
-                    "fetch", scope="en", include_unscoped=True, subject_ids=list(ids[:-1]),
+                    "fetch", scope="en", include_unscoped=True, subject_ids=list(ids[:-2]),
                 )
                 context.library_videos.assert_not_called()
                 regular = list(plugin.plan_worker("fetch", context, {}))
 
-            self.assertEqual([task["video_id"] for task in periodic], ["due________"])
-            self.assertEqual([task["video_id"] for task in regular], ["due________", "not_checked", "regular____"])
+            self.assertEqual([task["video_id"] for task in periodic], ["due________", "live_due___"])
+            self.assertEqual([task["video_id"] for task in regular],
+                             ["due________", "not_checked", "live_due___", "regular____"])
 
     def test_fetch_worker_plans_missing_videos_and_runs_acquisition(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
