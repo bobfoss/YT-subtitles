@@ -40,7 +40,7 @@ RECENT_VIDEO_WINDOW = timedelta(days=7)
 RECENT_NO_TRACK_RETRY = timedelta(days=1)
 
 
-def _utc_datetime(value: Any) -> datetime | None:
+def _utc_datetime(value: Any, *, require_timezone: bool = False) -> datetime | None:
     text = str(value or "").strip()
     if not text:
         return None
@@ -49,8 +49,18 @@ def _utc_datetime(value: Any) -> datetime | None:
     except ValueError:
         return None
     if parsed.tzinfo is None:
+        if require_timezone:
+            return None
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc)
+
+
+def _recent_video_reference(video: dict[str, Any]) -> datetime | None:
+    if video.get("video_type") == "livestream":
+        if video.get("broadcast_status") == "ended":
+            return _utc_datetime(video.get("broadcast_ended_at"), require_timezone=True)
+        return None
+    return _utc_datetime(video.get("upload_date"))
 
 
 def _targeted_video_ids(params: dict[str, Any]) -> tuple[str, ...] | None:
@@ -216,7 +226,7 @@ class YTSubtitlesPlugin:
         except (TypeError, ValueError):
             max_in_flight = 4
         language = language_name(self._config.get("preferred_language", DEFAULT_LANGUAGE))
-        hooks = ["video_scan", "clip_scan"]
+        hooks = ["video_scan", "clip_scan", "recent_broadcast_retry"]
         if self._config.get("hook_library_update") is True:
             hooks.append("library_update")
         return (
@@ -250,9 +260,6 @@ class YTSubtitlesPlugin:
         if status["state"] != "ready" or self._database_path is None:
             raise RuntimeError("YT Subtitles is not ready")
         language = self._config["preferred_language"]
-        latest_outcomes = context.latest_worker_outcomes(
-            "fetch", scope=language, include_unscoped=language == DEFAULT_LANGUAGE,
-        )
         try:
             stale_days = max(
                 0,
@@ -264,44 +271,51 @@ class YTSubtitlesPlugin:
         default_cutoff = now - timedelta(days=stale_days)
         requested_video_ids = _targeted_video_ids(params)
         requested_clip_ids = _targeted_clip_ids(params)
-        manual = params.get("manual") is True
+        recent_retry = params.get("hook") == "recent_broadcast_retry"
+        manual = params.get("manual") is True and not recent_retry
         if requested_video_ids is not None and requested_clip_ids is not None:
             raise ValueError("Target either video IDs or clip IDs, not both")
 
-        library_videos = list(context.library_videos())
-        video_upload_dates = {
-            video_id: upload_date
+        if recent_retry:
+            library_videos = list(context.recently_ended_videos(since=now - RECENT_VIDEO_WINDOW, through=now))
+            if not library_videos:
+                return ()
+            outcome_options = {"subject_ids": [video["video_id"] for video in library_videos]}
+        else:
+            library_videos = list(context.library_videos())
+            outcome_options = {}
+        latest_outcomes = context.latest_worker_outcomes(
+            "fetch", scope=language, include_unscoped=language == DEFAULT_LANGUAGE, **outcome_options,
+        )
+        recent_reference = {
+            video_id: reference
             for video in library_videos
             if (video_id := str(video.get("video_id") or "").strip())
-            and (upload_date := _utc_datetime(video.get("upload_date"))) is not None
+            and (reference := _recent_video_reference(video)) is not None
         }
 
-        def recently_checked_without_track(video_id: str) -> bool:
+        def due_without_track(video_id: str) -> bool:
             if manual:
-                return False
+                return True
             outcome = latest_outcomes.get(video_id) or {}
             outcome_name = str(outcome.get("outcome") or "")
+            reference = recent_reference.get(video_id)
+            fresh = reference is not None and timedelta(0) <= now - reference <= RECENT_VIDEO_WINDOW
+            if recent_retry and (outcome_name != "no_track" or not fresh):
+                return False
             if outcome_name not in {
                 "no_track",
                 "unavailable",
                 "permanent_failure",
             }:
-                return False
-            finished_at = str(outcome.get("finished_at") or "")
-            if not finished_at:
-                return False
-            checked_at = _utc_datetime(finished_at)
+                return True
+            checked_at = _utc_datetime(outcome.get("finished_at"))
             if checked_at is None:
-                return False
+                return not recent_retry
             cutoff = default_cutoff
-            upload_date = video_upload_dates.get(video_id)
-            if (
-                outcome_name == "no_track"
-                and upload_date is not None
-                and now - upload_date <= RECENT_VIDEO_WINDOW
-            ):
+            if outcome_name == "no_track" and fresh:
                 cutoff = max(default_cutoff, now - RECENT_NO_TRACK_RETRY)
-            return checked_at >= cutoff
+            return checked_at <= cutoff
 
         if requested_clip_ids is not None:
             requested_set = frozenset(requested_clip_ids)
@@ -349,7 +363,7 @@ class YTSubtitlesPlugin:
             candidate_titles.setdefault(video_id, title)
         existing_video_ids = list_video_ids_with_language(
             self._database_path, language,
-            candidate_titles if requested_video_ids is not None or requested_clip_ids is not None else None,
+            candidate_titles if recent_retry or requested_video_ids is not None or requested_clip_ids is not None else None,
         )
         return (
             {
@@ -362,7 +376,7 @@ class YTSubtitlesPlugin:
             }
             for video_id, title in candidate_titles.items()
             if video_id not in existing_video_ids
-            and not recently_checked_without_track(video_id)
+            and due_without_track(video_id)
         )
 
     def run_worker(

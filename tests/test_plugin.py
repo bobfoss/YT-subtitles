@@ -464,6 +464,50 @@ class PluginTests(unittest.TestCase):
             self.assertNotIn(b".subtitle-load-more", browser_styles)
             self.assertNotIn(b".subtitle-availability-host", browser_styles)
 
+    def test_livestream_retry_uses_broadcast_end_and_only_requeues_due_misses(self) -> None:
+        now = datetime(2026, 12, 9, 12, tzinfo=timezone.utc)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            config = root / "yt_subtitles.config.json"
+            database = root / "subtitles.sqlite3"
+            config.write_text(json.dumps({"database": str(database)}), encoding="utf-8")
+            initialize_database(database)
+            existing = root / "Existing [LdkPZ8nZBEY].en.ttml"
+            existing.write_bytes(TTML)
+            import_subtitle_file(database, existing)
+            plugin = create_plugin()
+            plugin.start(FakeContext(root, config))
+            ids = ("due________", "too_soon___", "old_end____", "unknown_end", "not_checked",
+                   "unavailable", "LdkPZ8nZBEY", "regular____")
+            videos = [
+                {"video_id": video_id, "video_type": "livestream", "broadcast_status": "ended",
+                 "broadcast_ended_at": (now - timedelta(days=2)).isoformat(), "upload_date": "2026-10-01"}
+                for video_id in ids
+            ]
+            videos[2].update(broadcast_ended_at="2026-11-29T12:00:00Z", upload_date="2026-12-08")
+            videos[3].update(broadcast_ended_at=None, upload_date="2026-12-08")
+            videos[-1].update(video_type="video", upload_date="2026-12-08")
+            context = Mock()
+            context.library_videos.return_value = videos
+            context.recently_ended_videos.return_value = videos[:-1]
+            context.latest_worker_outcomes.return_value = {
+                video_id: {"outcome": "no_track", "finished_at": (now - timedelta(days=1)).isoformat()}
+                for video_id in ids if video_id != "not_checked"
+            }
+            context.latest_worker_outcomes.return_value["too_soon___"]["finished_at"] = (now - timedelta(hours=23)).isoformat()
+            context.latest_worker_outcomes.return_value["unavailable"]["outcome"] = "unavailable"
+            with patch("yt_subtitles.plugin.datetime", wraps=datetime) as clock:
+                clock.now.return_value = now
+                periodic = list(plugin.plan_worker("fetch", context, {"hook": "recent_broadcast_retry"}))
+                context.latest_worker_outcomes.assert_called_with(
+                    "fetch", scope="en", include_unscoped=True, subject_ids=list(ids[:-1]),
+                )
+                context.library_videos.assert_not_called()
+                regular = list(plugin.plan_worker("fetch", context, {}))
+
+            self.assertEqual([task["video_id"] for task in periodic], ["due________"])
+            self.assertEqual([task["video_id"] for task in regular], ["due________", "not_checked", "regular____"])
+
     def test_fetch_worker_plans_missing_videos_and_runs_acquisition(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
@@ -526,7 +570,7 @@ class PluginTests(unittest.TestCase):
             process = plugin.worker_processes()[0]
             self.assertEqual(process["service"], "youtube")
             self.assertEqual(process["adminSurface"], "advanced")
-            self.assertEqual(process["hooks"], ("video_scan", "clip_scan"))
+            self.assertEqual(process["hooks"], ("video_scan", "clip_scan", "recent_broadcast_retry"))
             self.assertNotIn("adminActions", process)
 
             targeted_tasks = list(

@@ -121,12 +121,17 @@ YouTube in-flight limit, and writes operational runs and logs to YT Library.
 The worker reports an HTTP 429 warning or error from yt-dlp as soon as it
 arrives so the host can pause the queue and retain the subtitle task for retry.
 The subtitle files and catalog remain wholly owned by YT Subtitles. Automatic
-planning retries `no_track` after one day while a video is within seven days of
-its upload, then applies `acquisition_stale_days`; unavailable and permanent-
-failure outcomes always use `acquisition_stale_days`. Explicit manual planning
+planning retries `no_track` after one day within seven days of upload for
+ordinary videos, or seven days after the known end for livestreams. A livestream
+without a known end does not use the upload date as a substitute. Beyond that
+window, and for unavailable or permanent-failure outcomes, automatic planning
+uses `acquisition_stale_days`. Explicit manual planning
 bypasses these negative-result cooldowns. Set `worker_max_in_flight` to bound
 this plugin's own concurrency. `hook_library_update` is false by default;
 enabling it adds the same planning step to YT Library's Update process.
+Independently of Update, YT Library checks for due `no_track` retries on recently
+ended streams about every five minutes and adds them to the shared queue. This
+does not start a stopped queue or revisit ordinary uploads.
 Advanced Admin also reports subtitled-video coverage, the number of distinct known YT Library
 channels among those videos, stored track count, full-text search segment count,
 and the subtitle database's current on-disk size through YTL's generic
