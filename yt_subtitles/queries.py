@@ -20,6 +20,13 @@ MAX_EXACT_SEARCH_TOTAL = 10_000
 MAX_SEARCH_PAGE_SIZE = 500
 MAX_VIDEO_BATCH_SIZE = 500
 MAX_CLIP_BATCH_SIZE = 500
+FTS_MARK_START = "\ufdd0"
+FTS_MARK_END = "\ufdd1"
+
+
+def _cue_hit_fields(marked: str) -> dict[str, str]:
+    return {"field": "cue", "markedText": marked,
+            "snippet": marked.replace(FTS_MARK_START, "<mark>").replace(FTS_MARK_END, "</mark>")}
 MAX_CUE_PAGE_SIZE = 1_000
 
 
@@ -310,7 +317,7 @@ def list_video_search_matches(
                    t.language_tag,
                    s.start_ms,
                    s.end_ms,
-                   snippet(subtitle_search_fts, 0, '<mark>', '</mark>', '…', 24) AS snippet
+                   snippet(subtitle_search_fts, 0, char(0xfdd0), char(0xfdd1), '…', 24) AS snippet
             FROM subtitle_search_fts
             JOIN subtitle_search_segments s
               ON s.segment_id = subtitle_search_fts.rowid
@@ -327,6 +334,7 @@ def list_video_search_matches(
         hits_by_video: dict[str, dict[str, Any]] = {}
         for row in rows:
             hit = dict(row)
+            hit.update(_cue_hit_fields(hit["snippet"]))
             video_id = str(hit["video_id"])
             if video_id in requested_ids:
                 hits_by_video.setdefault(video_id, hit)
@@ -369,7 +377,7 @@ def _highlight_bounded_text(text: str, query: str) -> str:
         if match.end() <= start or match.start() >= end:
             continue
         parts.append(text[cursor : match.start()])
-        parts.append(f"<mark>{match.group(0)}</mark>")
+        parts.append(f"{FTS_MARK_START}{match.group(0)}{FTS_MARK_END}")
         cursor = match.end()
     parts.append(text[cursor:end])
     highlighted = "".join(parts)
@@ -416,7 +424,8 @@ def channel_search_lines(db_path: Path, video_ids: list[str], query: str) -> dic
                 if "\x01" in line:
                     results.setdefault(video, []).append({
                         "target": f"{digest}:{index}", "offsetMs": cue["startMs"],
-                        "label": payload["languageTag"], "snippet": line.replace("\x01", "<mark>").replace("\x02", "</mark>"),
+                        "label": payload["languageTag"],
+                        **_cue_hit_fields(line.replace("\x01", FTS_MARK_START).replace("\x02", FTS_MARK_END)),
                     })
                 position = end
                 index += 1
@@ -536,7 +545,7 @@ def list_clip_search_matches(
                 "language_tag": row["language_tag"],
                 "start_ms": max(clip["start_ms"], int(bounded_cues[0]["startMs"])),
                 "end_ms": min(clip["end_ms"], int(bounded_cues[-1]["endMs"])),
-                "snippet": _highlight_bounded_text(bounded_text, query),
+                **_cue_hit_fields(_highlight_bounded_text(bounded_text, query)),
             }
             hits.append(hit)
             break
@@ -723,8 +732,8 @@ def search_track_segments(
                    snippet(
                      subtitle_search_fts,
                      0,
-                     '<mark>',
-                     '</mark>',
+                     char(0xfdd0),
+                     char(0xfdd1),
                      '…',
                      36
                    ) AS snippet
@@ -751,7 +760,7 @@ def search_track_segments(
         {
             "startMs": int(row["start_ms"]),
             "endMs": int(row["end_ms"]),
-            "snippet": str(row["snippet"]),
+            **_cue_hit_fields(row["snippet"]),
         }
         for row in rows
     ]
@@ -775,7 +784,7 @@ def search_track_segments(
                 {
                     "startMs": max(start_ms, int(bounded_cues[0]["startMs"])),
                     "endMs": min(end_ms, int(bounded_cues[-1]["endMs"])),
-                    "snippet": _highlight_bounded_text(bounded_text, query),
+                    **_cue_hit_fields(_highlight_bounded_text(bounded_text, query)),
                 }
             )
         matches = bounded_matches
@@ -885,7 +894,7 @@ def search_subtitles(
                    t.language_tag,
                    s.start_ms,
                    s.end_ms,
-                   snippet(subtitle_search_fts, 0, '<mark>', '</mark>', '…', 24) AS snippet,
+                   snippet(subtitle_search_fts, 0, char(0xfdd0), char(0xfdd1), '…', 24) AS snippet,
                    bm25(subtitle_search_fts) AS rank
             FROM subtitle_search_fts
             JOIN subtitle_search_segments s
@@ -907,7 +916,7 @@ def search_subtitles(
             "offset": offset,
             "total": min(bounded_total, MAX_EXACT_SEARCH_TOTAL),
             "totalIsExact": total_is_exact,
-            "hits": [dict(row) for row in rows],
+            "hits": [{**dict(row), **_cue_hit_fields(row["snippet"])} for row in rows],
         }
     finally:
         conn.close()

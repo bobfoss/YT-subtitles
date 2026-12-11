@@ -121,7 +121,8 @@
     const summary = document.createElement('div');
     summary.className = 'description subtitle-hit-snippet';
     summary.dataset.subtitleSearchMatch = '';
-    summary.innerHTML = host.ui.searchHighlight.snippetHtml(String(match.snippet || ''));
+    const highlighting = host.ui.searchHighlight;
+    summary.innerHTML = highlighting.hitHtml ? highlighting.hitHtml(match) : host.ui.searchHighlight.snippetHtml(match.snippet);
     return { kindLabel: 'Subtitle', summary };
   }
 
@@ -142,7 +143,7 @@
   }
 
   function subtitleContent(item, host) {
-    const hit = cueRow(item.video_id, { startMs: item.start_ms, snippet: item.snippet }, host, true);
+    const hit = cueRow(item.video_id, { ...item, startMs: item.start_ms }, host, true);
     hit.dataset.subtitleSearchMatch = '';
     return hit;
   }
@@ -169,7 +170,8 @@
     const text = document.createElement('span');
     text.className = 'subtitle-cue-text';
     if (highlight) {
-      text.innerHTML = host.ui.searchHighlight.snippetHtml(String(cue.snippet || ''));
+      const highlighting = host.ui.searchHighlight;
+      text.innerHTML = highlighting.hitHtml ? highlighting.hitHtml(cue) : host.ui.searchHighlight.snippetHtml(cue.snippet);
     } else {
       text.textContent = cue.text || '';
     }
@@ -251,7 +253,7 @@
       const renderRows = (items, start, digest) => items.map((cue, i) => {
         const key = `${digest}:${start + i}`;
         const line = !searchQuery && panel.matchLines?.get(key);
-        const row = cueRow(videoId, line ? {...cue, snippet: line.snippet} : cue, host, Boolean(searchQuery || line));
+        const row = cueRow(videoId, line ? {...cue, ...line} : cue, host, Boolean(searchQuery || line));
         row.dataset.cueTarget = key;
         return row;
       });
