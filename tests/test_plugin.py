@@ -395,6 +395,7 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(matches["hits"][0]["video_id"], "LdkPZ8nZBEY")
             self.assertIn("<mark>", matches["hits"][0]["snippet"])
             content_type, browser_script = plugin.handle_browser_asset("browser.js")
+            browser_script = browser_script.replace(b"\r\n", b"\n")
             self.assertEqual(content_type, "text/javascript; charset=utf-8")
             self.assertIn(b"YTLibraryBrowserPlugins", browser_script)
             self.assertIn(b"browserApi.apiVersion !== 2", browser_script)
