@@ -136,9 +136,9 @@ uses `acquisition_stale_days`. Explicit manual planning
 bypasses these negative-result cooldowns. Set `worker_max_in_flight` to bound
 this plugin's own concurrency. `hook_library_update` is false by default;
 enabling it adds the same planning step to YT Library's Update process.
-Independently of Update, YT Library checks for due `no_track` retries on recently
-ended streams about every five minutes and adds them to the shared queue. This
-does not start a stopped queue or revisit ordinary uploads.
+Each manual or scheduled **Update** checks for due `no_track` retries on
+recently ended streams, even when `hook_library_update` is off. This targeted
+check keeps the automatic cooldown and skips ordinary uploads.
 Advanced Admin also reports subtitled-video coverage, the number of distinct known YT Library
 channels among those videos, stored track count, full-text search segment count,
 and the subtitle database's current on-disk size through YTL's generic
