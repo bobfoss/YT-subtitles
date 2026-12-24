@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from collections.abc import Iterable
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +15,11 @@ from .importers import parse_ttml
 from .languages import DEFAULT_LANGUAGE, language_match
 from .payloads import decompress_payload
 from .track_labels import transcript_presentation
+
+try:
+    from yt_library.search_hits import fts_expression
+except ImportError:  # Standalone tools and older YTL installations.
+    fts_expression = None
 
 
 SEARCH_TOKEN = re.compile(r"[^\W_]+(?:['’-][^\W_]+)*", re.UNICODE)
@@ -31,6 +38,11 @@ MAX_CUE_PAGE_SIZE = 1_000
 
 
 def _fts_query(value: str) -> str:
+    if fts_expression is not None:
+        expression = fts_expression(value, SEARCH_TOKEN)
+        if not expression:
+            raise ValueError("Search query must contain at least one word or number")
+        return expression
     tokens = SEARCH_TOKEN.findall(value)
     if not tokens:
         raise ValueError("Search query must contain at least one word or number")
@@ -346,10 +358,23 @@ def list_video_search_matches(
         conn.close()
 
 
-def _highlight_bounded_text(text: str, query: str) -> str:
+def _bounded_snippet(text: str, query: str, expression: str) -> str | None:
+    if not text:
+        return None
+    if '"' in query and fts_expression is not None:
+        # A matching segment may extend beyond the clip. Recheck just the in-range
+        # cues with the catalog tokenizer so order, accents and marks stay identical.
+        with closing(sqlite3.connect(":memory:")) as local:
+            local.execute("CREATE VIRTUAL TABLE cues USING fts5(text, tokenize='unicode61 remove_diacritics 2')")
+            local.execute("INSERT INTO cues(text) VALUES (?)", (text,))
+            row = local.execute(
+                "SELECT snippet(cues, 0, ?, ?, '…', 36) FROM cues WHERE cues MATCH ?",
+                (FTS_MARK_START, FTS_MARK_END, expression),
+            ).fetchone()
+            return row[0] if row else None
     prefixes = _query_prefixes(query)
-    if not prefixes:
-        return text
+    if not _text_matches_prefixes(text, prefixes):
+        return None
     matches = list(
         match
         for match in SEARCH_TOKEN.finditer(text)
@@ -519,7 +544,6 @@ def list_clip_search_matches(
     for row in rows:
         rows_by_source.setdefault(str(row["video_id"]), []).append(dict(row))
     payload_cache: dict[str, dict[str, Any]] = {}
-    query_prefixes = _query_prefixes(query)
     hits: list[dict[str, Any]] = []
     for clip in ordered_clips:
         for row in rows_by_source.get(clip["source_video_id"], []):
@@ -535,7 +559,8 @@ def list_clip_search_matches(
                 and int(cue["endMs"]) > clip["start_ms"]
             ]
             bounded_text = " ".join(str(cue["text"]) for cue in bounded_cues).strip()
-            if not _text_matches_prefixes(bounded_text, query_prefixes):
+            snippet = _bounded_snippet(bounded_text, query, match_query)
+            if snippet is None:
                 continue
             hit = {
                 "clip_id": clip["clip_id"],
@@ -545,7 +570,7 @@ def list_clip_search_matches(
                 "language_tag": row["language_tag"],
                 "start_ms": max(clip["start_ms"], int(bounded_cues[0]["startMs"])),
                 "end_ms": min(clip["end_ms"], int(bounded_cues[-1]["endMs"])),
-                **_cue_hit_fields(_highlight_bounded_text(bounded_text, query)),
+                **_cue_hit_fields(snippet),
             }
             hits.append(hit)
             break
@@ -766,7 +791,6 @@ def search_track_segments(
     ]
     if start_ms is not None and end_ms is not None and matches:
         payload = load_payload_cues(db_path, str(track["content_sha256"]))
-        query_prefixes = _query_prefixes(query)
         bounded_matches: list[dict[str, Any]] = []
         for match in matches:
             match_start = max(start_ms, int(match["startMs"]))
@@ -778,13 +802,14 @@ def search_track_segments(
                 and int(cue["endMs"]) > match_start
             ]
             bounded_text = " ".join(str(cue["text"]) for cue in bounded_cues).strip()
-            if not _text_matches_prefixes(bounded_text, query_prefixes):
+            snippet = _bounded_snippet(bounded_text, query, match_query)
+            if snippet is None:
                 continue
             bounded_matches.append(
                 {
                     "startMs": max(start_ms, int(bounded_cues[0]["startMs"])),
                     "endMs": min(end_ms, int(bounded_cues[-1]["endMs"])),
-                    **_cue_hit_fields(_highlight_bounded_text(bounded_text, query)),
+                    **_cue_hit_fields(snippet),
                 }
             )
         matches = bounded_matches

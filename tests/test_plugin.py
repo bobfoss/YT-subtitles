@@ -12,6 +12,7 @@ from yt_subtitles.acquisition import MAX_LOG_MESSAGES
 from yt_subtitles.database import initialize_database
 from yt_subtitles.importers import import_subtitle_file
 from yt_subtitles.plugin import create_plugin
+from yt_subtitles.queries import fts_expression, list_clip_search_matches, search_track_segments
 
 from tests.test_importers import TTML
 
@@ -39,6 +40,33 @@ class FakeContext:
 
 
 class PluginTests(unittest.TestCase):
+    @unittest.skipIf(fts_expression is None, "Requires YTL search_phrases_v1")
+    def test_quoted_phrases_respect_clip_boundaries_and_word_order(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            database = root / "yt_subtitles.sqlite3"
+            config = root / "config.json"
+            config.write_text("{}", encoding="utf-8")
+            plugin = create_plugin()
+            plugin.start(FakeContext(root, config))
+            video = "abcdefghijk"
+            path = root / f"Test [{video}].en.ttml"
+            path.write_bytes(TTML)
+            import_subtitle_file(database, path)
+            query = 'begin "Resistance history"'
+            self.assertEqual(plugin.filter_videos(query)["search_match_ids"], {video})
+            self.assertFalse(plugin.filter_videos('"Resistance begins"')["search_match_ids"])
+            self.assertFalse(plugin.filter_videos('"history resistance"')["search_match_ids"])
+            self.assertFalse(plugin.filter_videos('"Resistance hist"')["search_match_ids"])
+            self.assertEqual([r["offsetMs"] for r in plugin.channel_search_lines([video], query)[video]], [1000])
+            clips = [{"clip_id": "inside", "source_video_id": video, "start_ms": 1000, "end_ms": 2500},
+                     {"clip_id": "outside", "source_video_id": video, "start_ms": 4000, "end_ms": 6000}]
+            self.assertEqual(plugin.filter_clips(query, clips)["search_match_ids"], {"inside"})
+            hit, = list_clip_search_matches(database, query, clips)["hits"]
+            self.assertIn("<mark>Resistance history</mark>", hit["snippet"])
+            track = search_track_segments(database, video, hit["track_id"], query, start_ms=4000, end_ms=6000)
+            self.assertEqual(track["total"], 0)
+
     def test_channel_search_groups_by_video_and_hydrates_only_the_page(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
