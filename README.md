@@ -19,11 +19,11 @@ configuration activates it.
 
 When enabled, the browser exposes Subtitles under **Search in** and as separate
 video and clip facets alongside each category's native filters.
-The search field is selected by default and contributes transcript matches
-without narrowing results to videos with subtitles. Both `no subtitles` and
-`subtitles` are also selected on a fresh home load, so the independent presence
-facet does not narrow the default video results. Facet and search-field
-selections belong to the active search and are not saved as filter preferences.
+**Search in → Subtitles** starts unchecked on both home and scoped searches.
+Check it to include transcript matches. Both `no subtitles` and `subtitles`
+remain selected by default, so videos and clips are included regardless of
+subtitle availability. Search links retain explicit selections on reload;
+these choices do not change the defaults for new searches.
 Subtitle results link directly to the matching YouTube timestamp. Video and
 clip detail pages place transcripts in a bounded scroll viewport, fetch cue
 pages only as the viewer approaches the end of the loaded window, and search

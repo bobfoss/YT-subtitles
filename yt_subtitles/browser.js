@@ -479,8 +479,7 @@
       searchField: {
         key: 'subtitles',
         label: 'Subtitles',
-        defaultEnabled: true,
-        homeDefaultEnabled: false,
+        defaultEnabled: false,
         appliesToKinds: ['videos', 'clips'],
       },
       preset: {

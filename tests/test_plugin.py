@@ -405,18 +405,16 @@ class PluginTests(unittest.TestCase):
                 browser_script,
             )
             self.assertIn(
-                b"searchField: {\n        key: 'subtitles',\n        label: 'Subtitles',",
+                b"searchField: {\n        key: 'subtitles',\n        label: 'Subtitles',"
+                b"\n        defaultEnabled: false,",
                 browser_script,
             )
+            self.assertNotIn(b"homeDefaultEnabled", browser_script)
             self.assertIn(b"presentLabel: 'subtitles'", browser_script)
             self.assertIn(b"absentLabel: 'no subtitles'", browser_script)
             self.assertNotIn(b"presentDisabledPreferenceKey", browser_script)
             self.assertNotIn(b"absentDisabledPreferenceKey", browser_script)
             self.assertNotIn(b"forceRelevance", browser_script)
-            self.assertIn(b"searchField: {", browser_script)
-            self.assertIn(b"key: 'subtitles'", browser_script)
-            self.assertIn(b"defaultEnabled: true", browser_script)
-            self.assertIn(b"homeDefaultEnabled: false", browser_script)
             self.assertIn(b"appliesToKinds: ['videos', 'clips']", browser_script)
             self.assertIn(b"clipFacet: {", browser_script)
             self.assertIn(b"sort: 'newest'", browser_script)
