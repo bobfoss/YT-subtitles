@@ -127,12 +127,14 @@ The worker reports an HTTP 429 warning or error from yt-dlp as soon as it
 arrives so the host can pause the queue and retain the subtitle task for retry.
 The subtitle files and catalog remain wholly owned by YT Subtitles. Automatic
 planning retries `no_track` after one day within seven days of upload for
-ordinary videos. Within seven days after a livestream ends, it retries after
-six hours from the last missing-track check or the broadcast end, whichever
-is later. A livestream without a known end does not use its upload date as a
-substitute. Beyond the recent window, and for unavailable or permanent-failure
-outcomes, automatic planning
-uses `acquisition_stale_days`. Explicit manual planning
+ordinary videos. For livestreams, YT Library supplies the same 72-hour window
+from broadcast end to Subtitles and Live Chat. Upgrade YTL to a version with
+`broadcast_retry_window_v1` before upgrading this plugin. During this window,
+Subtitles retries after six hours from the last missing-track check or the
+broadcast end, whichever is later. A livestream without a known end does
+not use its upload date as a substitute. Beyond the recent window, and for
+unavailable or permanent-failure outcomes, automatic planning uses
+`acquisition_stale_days`. Explicit manual planning
 bypasses these negative-result cooldowns. Set `worker_max_in_flight` to bound
 this plugin's own concurrency. `hook_library_update` is false by default;
 enabling it adds the same planning step to YT Library's Update process.

@@ -511,13 +511,14 @@ class PluginTests(unittest.TestCase):
                  "broadcast_ended_at": (now - timedelta(days=2)).isoformat(), "upload_date": "2026-10-01"}
                 for video_id in ids
             ]
-            videos[2].update(broadcast_ended_at="2026-11-29T12:00:00Z", upload_date="2026-12-08")
+            videos[2].update(broadcast_ended_at="2026-12-06T11:59:59Z", upload_date="2026-12-08")
             videos[3].update(broadcast_ended_at=None, upload_date="2026-12-08")
             videos[7]["broadcast_ended_at"] = (now - timedelta(hours=5, minutes=59)).isoformat()
             videos[8]["broadcast_ended_at"] = (now - timedelta(hours=6)).isoformat()
             for video in videos[-2:]:
-                video.update(video_type="video", upload_date="2026-12-08")
-            context = Mock()
+                video.update(video_type="video", upload_date="2026-12-04")
+            context = Mock(broadcast_retry_window=timedelta(hours=72))
+            videos[0]["broadcast_ended_at"] = (now - context.broadcast_retry_window).isoformat()
             context.library_videos.return_value = videos
             context.recently_ended_videos.return_value = videos[:-2]
             context.latest_worker_outcomes.return_value = {
@@ -531,14 +532,25 @@ class PluginTests(unittest.TestCase):
                 outcomes[video_id]["finished_at"] = (now - timedelta(days=1)).isoformat()
             with patch("yt_subtitles.plugin.datetime", wraps=datetime) as clock:
                 clock.now.return_value = now
-                periodic = list(plugin.plan_worker("fetch", context, {"hook": "recent_broadcast_retry"}))
+                update = list(plugin.plan_worker("fetch", context, {"hook": "recent_broadcast_retry"}))
+                context.recently_ended_videos.assert_called_once_with(
+                    since=now - context.broadcast_retry_window, through=now,
+                )
                 context.latest_worker_outcomes.assert_called_with(
                     "fetch", scope="en", include_unscoped=True, subject_ids=list(ids[:-2]),
                 )
                 context.library_videos.assert_not_called()
-                regular = list(plugin.plan_worker("fetch", context, {}))
+                regular = list(plugin.plan_worker("fetch", context, {"hook": "video_scan"}))
+                context.broadcast_retry_window = timedelta(hours=12)
+                for hook in ("recent_broadcast_retry", "video_scan"):
+                    with self.subTest(hook=hook):
+                        tasks = list(plugin.plan_worker("fetch", context, {"hook": hook}))
+                        self.assertNotIn("due________", [task["video_id"] for task in tasks])
+                context.recently_ended_videos.assert_called_with(
+                    since=now - context.broadcast_retry_window, through=now,
+                )
 
-            self.assertEqual([task["video_id"] for task in periodic], ["due________", "live_due___"])
+            self.assertEqual([task["video_id"] for task in update], ["due________", "live_due___"])
             self.assertEqual([task["video_id"] for task in regular],
                              ["due________", "not_checked", "live_due___", "regular____"])
 

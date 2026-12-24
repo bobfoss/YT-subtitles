@@ -36,7 +36,7 @@ from .queries import (
 )
 
 
-RECENT_VIDEO_WINDOW = timedelta(days=7)
+RECENT_UPLOAD_WINDOW = timedelta(days=7)
 RECENT_NO_TRACK_RETRY = timedelta(days=1)
 RECENT_LIVESTREAM_NO_TRACK_RETRY = timedelta(hours=6)
 
@@ -133,7 +133,10 @@ class YTSubtitlesPlugin:
     plugin_name = "YT Subtitles"
     plugin_version = __version__
     plugin_api_version = 2
-    required_host_features = frozenset({"library_video_lookup_v1", "admin_select_settings_v1", "worker_outcome_scopes_v1"})
+    required_host_features = frozenset({
+        "library_video_lookup_v1", "admin_select_settings_v1", "worker_outcome_scopes_v1",
+        "broadcast_retry_window_v1",
+    })
     capabilities = frozenset(
         {
             "subtitle_search",
@@ -278,7 +281,7 @@ class YTSubtitlesPlugin:
             raise ValueError("Target either video IDs or clip IDs, not both")
 
         if recent_retry:
-            library_videos = list(context.recently_ended_videos(since=now - RECENT_VIDEO_WINDOW, through=now))
+            library_videos = list(context.recently_ended_videos(since=now - context.broadcast_retry_window, through=now))
             if not library_videos:
                 return ()
             outcome_options = {"subject_ids": [video["video_id"] for video in library_videos]}
@@ -301,7 +304,9 @@ class YTSubtitlesPlugin:
             outcome_name = str(outcome.get("outcome") or "")
             video = videos_by_id.get(video_id, {})
             reference = _recent_video_reference(video)
-            fresh = reference is not None and timedelta(0) <= now - reference <= RECENT_VIDEO_WINDOW
+            livestream = video.get("video_type") == "livestream"
+            window = context.broadcast_retry_window if livestream else RECENT_UPLOAD_WINDOW
+            fresh = reference is not None and timedelta(0) <= now - reference <= window
             if recent_retry and (outcome_name != "no_track" or not fresh):
                 return False
             if outcome_name not in {
@@ -316,7 +321,7 @@ class YTSubtitlesPlugin:
             cutoff = default_cutoff
             if outcome_name == "no_track" and fresh and reference is not None:
                 interval = RECENT_NO_TRACK_RETRY
-                if video.get("video_type") == "livestream":
+                if livestream:
                     interval = RECENT_LIVESTREAM_NO_TRACK_RETRY
                     # Checks made while live cannot use up the post-broadcast cooldown.
                     checked_at = max(checked_at, reference)
